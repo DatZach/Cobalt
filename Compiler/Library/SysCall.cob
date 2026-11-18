@@ -19,6 +19,7 @@ type BOOL    = u32;
 type DWORD   = u32;
 type LPDWORD = u64;
 type LPVOID  = uint;
+type LPCVOID = uint;
 type SIZE_T  = uint;
 
 type FILE_ACCESS = DWORD : {
@@ -70,9 +71,9 @@ import kernel32 HeapReAlloc function(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem, 
 import kernel32 HeapFree    function(HANDLE hHeap, DWORD dwFlags, LPVOID lpMem) BOOL, stdcall;
 
 import kernel32 GetStdHandle function (DWORD nStdHandle) HANDLE, stdcall;
-import kernel32 WriteConsoleA function (HANDLE hConsoleOutput, LPVOID lpBuffer, DWORD nNumberOfCharsToWrite, LPDWORD lpNumberOfCharsWritten, LPVOID lpReserved) BOOL, stdcall;
 import kernel32 ReadConsoleA function (HANDLE hConsoleOutput, LPVOID lpBuffer, DWORD nNumberOfCharsToRead, LPDWORD lpNumberOfCharsRead, LPVOID pInputControl) BOOL, stdcall;
 
 import kernel32 CreateFileA function(LPVOID lpFileName, FILE_ACCESS dwDesiredAccess, FILE_SHARE dwShareMode, LPVOID lpSecurityAttributes, CREATION_DISPOSITION dwCreationDisposition, FILE_ATTRIBUTE dwFlagsAndAttributes, HANDLE hTemplateFile) HANDLE, stdcall;
 import kernel32 CloseHandle function(HANDLE hObject) BOOL, stdcall;
 import kernel32 ReadFile function(HANDLE hFile, LPVOID lpBuffer, DWORD nNumberOfBytesToRead, LPDWORD lpNumberOfBytesRead, LPVOID lpOverlapped) BOOL, stdcall;
+import kernel32 WriteFile function(HANDLE hFile, LPCVOID lpBuffer, DWORD nNumberOfBytesToWrite, LPDWORD lpNumberOfBytesWritten, LPVOID lpOverlapped) BOOL, stdcall;

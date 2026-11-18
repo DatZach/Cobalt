@@ -13,7 +13,6 @@ namespace Compiler.Server.Debug.Services
     internal class DebuggerService
     {
         private bool? signalIsRunning;
-        //private bool isRunning, singleStep;
         private VirtualMachine2? vm;
         private Artifact? artifact;
 
@@ -57,7 +56,11 @@ namespace Compiler.Server.Debug.Services
                 }
 
                 if (artifact == null || artifact.EntryFunction == null)
+                {
+                    messages.Print();
+                    SendOutput(OutputEventCategory.StandardError, "COMPILE ERRORS");
                     return;
+                }
 
                 vm = new VirtualMachine2(artifact);
                 vm.OnExceptionOccurred += VirtualMachine_OnExceptionOccurred;
@@ -69,7 +72,6 @@ namespace Compiler.Server.Debug.Services
 
         private void Task_VirtualMachine()
         {
-            //var wasRunning = isRunning;
             var isRunning = signalIsRunning.GetValueOrDefault(false);
             while (vm != null)
             {
@@ -114,7 +116,9 @@ namespace Compiler.Server.Debug.Services
                 }
 
                 if (isRunning)
+                {
                     vm.Tick();
+                }
             }
 
             //debugServer.Shutdown();
@@ -338,37 +342,38 @@ namespace Compiler.Server.Debug.Services
         private void SendOutputLine(OutputEventCategory category, string value) => SendOutput(category, value + Environment.NewLine);
         private void SendOutput(OutputEventCategory category, string value)
         {
-            var output = category == OutputEventCategory.Console
-                ? EvaluateInterpolation(value)
-                : value;
+            if (category == OutputEventCategory.Console)
+                value = EvaluateInterpolation(value);
+
             debugServer.Interface.SendOutput(new OutputEvent
             {
                 Category = category,
-                Output = output
+                Output = value
             });
-        }
+            return;
 
-        private string EvaluateInterpolation(string value)
-        {
-            var sb = new StringBuilder(value.Length);
-
-            int i = value.IndexOf('{'), j = 0;
-            for (; i != -1; i = value.IndexOf('{', i + 1))
+            string EvaluateInterpolation(string value)
             {
-                sb.Append(value.Substring(j, i - j));
-                var k = value.IndexOf('}', i + 1);
-                if (k == -1) break;
-                var expression = value.Substring(i + 1, k - i - 1);
-                var result = Evaluate(expression);
-                sb.Append(result?.Value ?? "(null)");
+                var sb = new StringBuilder(value.Length);
 
-                j = k + 1;
-                i = k;
+                int i = value.IndexOf('{'), j = 0;
+                for (; i != -1; i = value.IndexOf('{', i + 1))
+                {
+                    sb.Append(value.Substring(j, i - j));
+                    var k = value.IndexOf('}', i + 1);
+                    if (k == -1) break;
+                    var expression = value.Substring(i + 1, k - i - 1);
+                    var result = Evaluate(expression);
+                    sb.Append(result?.Value ?? "(null)");
+
+                    j = k + 1;
+                    i = k;
+                }
+
+                sb.Append(value.Substring(j, value.Length - j));
+
+                return sb.ToString();
             }
-
-            sb.Append(value.Substring(j, value.Length - j));
-
-            return sb.ToString();
         }
 
         private sealed record CobBreakpoint(
@@ -378,8 +383,7 @@ namespace Compiler.Server.Debug.Services
             int? Column,
             string? Condition,
             string? LogMessage
-        )
-        {
+        ) {
             public bool IsTriggered(VirtualMachine2.Frame frame)
             {
                 var preambleLines = 1; // TODO Implement, obviously
@@ -393,9 +397,39 @@ namespace Compiler.Server.Debug.Services
                     return false;
 
                 if (Condition != null)
-                    return Debugger.Evaluate(Condition)?.Value is 1;
+                    return Debugger.Evaluate(Condition)?.Value is long and 1;
 
                 return true;
+            }
+        }
+
+        private sealed class OutputStreamWriter : StreamWriter
+        {
+            private readonly StringBuilder builder;
+            private readonly DebuggerService debugger;
+
+            public OutputStreamWriter(DebuggerService debugger, Stream stream, Encoding encoding)
+                : base(stream, encoding, leaveOpen: true)
+            {
+                this.debugger = debugger;
+
+                builder = new StringBuilder();
+            }
+
+            public override void Write(char value)
+            {
+                builder.Append(value);
+                if (value == '\n' || builder.Length > 512)
+                {
+                    var result = builder.ToString();
+                    debugger.SendOutput(OutputEventCategory.StandardOutput, result);
+                    builder.Clear();
+                }
+            }
+
+            public override void Flush()
+            {
+                base.Flush();
             }
         }
     }

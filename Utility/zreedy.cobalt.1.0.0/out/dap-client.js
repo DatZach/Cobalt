@@ -93,18 +93,39 @@ class CobaltDebugAdapterFactory {
                 .then(_ => undefined);
         }
         const serverPath = path.join(serverDirectory, 'Compiler.exe');
-        const pipeName = "eb925160-12d5-485a-8b99-888865cb4ac3"; // For debugging
-        //const pipeName = crypto.randomUUID();
+        //const pipeName = "eb925160-12d5-485a-8b99-888865cb4ac3"; // For debugging
+        const pipeName = crypto.randomUUID();
         const pipePath = path.join('\\\\.\\pipe\\', pipeName);
         this.server = process.spawn(serverPath, [_session.configuration.entryCobPath, "--debug=" + pipeName, ..._session.configuration.commandLine], {
-            cwd: _session.workspaceFolder?.uri.fsPath
+            cwd: _session.workspaceFolder?.uri.fsPath,
+            //shell: true
         });
-        this.stdout = this.stdout || vscode.window.createOutputChannel("Cobalt Application");
-        this.stdout.clear();
+        const onWriteEvent = new vscode.EventEmitter();
+        const pty = {
+            onDidWrite: onWriteEvent.event,
+            open: () => {
+                this.server?.stdout?.on('data', (chunk) => {
+                    onWriteEvent.fire(chunk.toString());
+                });
+                this.server?.stderr?.on('data', (chunk) => {
+                    onWriteEvent.fire(chunk.toString());
+                });
+            },
+            close: () => {
+            },
+        };
+        this.stdout = this.stdout || vscode.window.createTerminal({
+            name: _session.configuration.entryCobPath,
+            color: new vscode.ThemeColor('terminal.ansiBlack'),
+            pty
+        });
         this.stdout.show();
-        this.server.stdout?.on('data', (chunk) => {
-            this.stdout?.append(chunk.toString());
-        });
+        // this.stdout = this.stdout || vscode.window.createOutputChannel("Cobalt Application");
+        // this.stdout.clear();
+        // this.stdout.show();
+        // this.server.stdout?.on('data', (chunk) => {
+        //     this.stdout?.append(chunk.toString());
+        // });
         // TODO HACK Need to find a better way to wait for the pipe to open on the server
         await new Promise(x => setTimeout(x, 150));
         return new vscode.DebugAdapterNamedPipeServer(pipePath);

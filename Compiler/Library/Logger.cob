@@ -4,12 +4,12 @@ var hStdOut = SysCall.GetStdHandle(SysCall.STD_OUTPUT_HANDLE);
 var hStdIn = SysCall.GetStdHandle(SysCall.STD_INPUT_HANDLE);
 
 function Write(string value) {
-    SysCall.WriteConsoleA(hStdOut, value.Address, value.Length, 0, 0);
+    SysCall.WriteFile(hStdOut, value.Address, value.Length, 0, 0);
 }
 
 function WriteLn(string value) {
-    SysCall.WriteConsoleA(hStdOut, value.Address, value.Length, 0, 0);
-    SysCall.WriteConsoleA(hStdOut, "^n".Address, 1, 0, 0);
+    SysCall.WriteFile(hStdOut, value.Address, value.Length, 0, 0);
+    SysCall.WriteFile(hStdOut, "^n".Address, 1, 0, 0);
 }
 
 function ReadLine() string {
