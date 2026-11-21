@@ -26,13 +26,17 @@ namespace Compiler.CodeGeneration
             return label;
         }
 
-        public void EmitDebugStepBoundary(Expression expression)
+        public void EmitDebugStepBoundary(Expression expression, eInstructionBoundary boundary)
         {
             if (instructions.Count == 0)
                 return;
 
-            instructions[^1].StartToken = expression.StartToken;
-            instructions[^1].EndToken = expression.EndToken;
+            instructions[^1].DebugSymbol = new InstructionDebugSymbol
+            {
+                Boundary = boundary,
+                StartToken = expression.StartToken,
+                EndToken = expression.EndToken
+            };
         }
 
         public void Emit(Opcode opcode)

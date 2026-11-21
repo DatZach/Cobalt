@@ -96,8 +96,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<NextResponse> Handle(NextArguments request, CancellationToken cancellationToken)
         {
-            // TODO Support granularity
-            debuggerService.StepOver();
+            debuggerService.StepOver(request.Granularity);
             return Task.FromResult(new NextResponse());
         }
     }
@@ -136,7 +135,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<StepInResponse> Handle(StepInArguments request, CancellationToken cancellationToken)
         {
-            debuggerService.StepIn();
+            debuggerService.StepIn(request.Granularity ?? SteppingGranularity.Statement);
             return Task.FromResult(new StepInResponse());
         }
     }
@@ -152,7 +151,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<StepOutResponse> Handle(StepOutArguments request, CancellationToken cancellationToken)
         {
-            debuggerService.StepOut();
+            debuggerService.StepOut(request.Granularity ?? SteppingGranularity.Statement);
             return Task.FromResult(new StepOutResponse());
         }
     }

@@ -67,8 +67,8 @@ namespace Compiler.CodeGeneration.Artifacts
             Token? startToken = null, endToken = null;
             for (int i = ip; startToken == null && i >= 0; --i)
             {
-                startToken = Body.Instructions[i].StartToken;
-                endToken = Body.Instructions[i].EndToken;
+                startToken = Body.Instructions[i].DebugSymbol?.StartToken;
+                endToken = Body.Instructions[i].DebugSymbol?.EndToken;
             }
 
             if (startToken == null)
@@ -87,7 +87,8 @@ namespace Compiler.CodeGeneration.Artifacts
                 
                 startLine = startToken.Line - preambleLines;
                 startColumn = startToken.Column + 1;
-                if (endToken == null || Body.Instructions.Count(x => x.StartToken?.Line == startToken.Line) == 1)
+                if (endToken == null
+                ||  Body.Instructions.Count(x => x.DebugSymbol?.StartToken.Line == startToken.Line) == 1)
                 {
                     endLine = null;
                     endColumn = null;

@@ -1,5 +1,6 @@
 ﻿using System.Text;
 using Compiler.Ast;
+using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Interpreter;
 using Compiler.Lexer;
@@ -13,6 +14,10 @@ namespace Compiler.Server.Debug.Services
     internal class DebuggerService
     {
         private bool? signalIsRunning;
+        private SteppingGranularity? singleStep;
+        private SteppingDirection singleStepDirection;
+        //private VirtualMachine2.Frame? singleStepFrame;
+        private int singleStepFrameDepth;
         private VirtualMachine2? vm;
         private Artifact? artifact;
 
@@ -29,9 +34,8 @@ namespace Compiler.Server.Debug.Services
 
         public void Start()
         {
-            //singleStep = false;
-            //isRunning = true;
             signalIsRunning = true;
+            singleStep = null;
 
             if (vm == null)
             {
@@ -84,13 +88,6 @@ namespace Compiler.Server.Debug.Services
                     signalIsRunning = null;
                 }
 
-                //if (singleStep)
-                //{
-                //    var frame = vm.Stack.Peek();
-                //    if (frame.Function.Body.Instructions[frame.IP].StartToken != null)
-                //        isRunning = false;
-                //}
-                //else
                 if (breakpoints.Count > 0 && wasRunning)
                 {
                     var frame = vm.Stack.Peek();
@@ -107,17 +104,74 @@ namespace Compiler.Server.Debug.Services
                     }
                 }
 
+                if (isRunning)
+                    vm.Tick();
+
+                if (isRunning && singleStep != null)
+                {
+                    wasRunning = isRunning;
+
+                    var frame = vm.Stack.Peek();
+                    var instructions = frame.Function.Body.Instructions;
+                    if (singleStep == SteppingGranularity.Statement)
+                    {
+                        var instruction = instructions[frame.IP];
+                        if (singleStepDirection == SteppingDirection.In)
+                        {
+                            if (instruction.DebugSymbol != null)
+                                isRunning = false;
+                        }
+                        else if (singleStepDirection == SteppingDirection.Over)
+                        {
+                            if (vm.Stack.Count == singleStepFrameDepth)
+                            {
+                                Instruction? lastInstructionForCurrentLine = null;
+                                int? seenLine = null;
+                                for (int i = frame.IP; i < instructions.Count; ++i)
+                                {
+                                    var cInst = instructions[i];
+                                    if (cInst.DebugSymbol == null)
+                                        continue;
+
+                                    if (seenLine == null)
+                                        seenLine = cInst.DebugSymbol.StartToken.Line;
+                                    else if (cInst.DebugSymbol.StartToken.Line > seenLine)
+                                        break;
+
+                                    lastInstructionForCurrentLine = cInst;
+                                }
+
+                                if (instruction == lastInstructionForCurrentLine)
+                                    isRunning = false;
+                            }
+                        }
+                        else if (singleStepDirection == SteppingDirection.Out)
+                        {
+                            if (instruction.DebugSymbol != null && vm.Stack.Count < singleStepFrameDepth)
+                                isRunning = false;
+                        }
+                    }
+                    else if (singleStep == SteppingGranularity.Line)
+                    {
+                        frame.Function.ResolveSourceCodeRangeForIP(frame.IP, out var currentLine, out _, out _, out _);
+                        var lineInstruction = instructions.LastOrDefault(
+                            x => x.DebugSymbol != null
+                              && x.DebugSymbol.StartToken.Line == currentLine
+                        );
+
+                        if (instructions[frame.IP] == lineInstruction)
+                            isRunning = false;
+                    }
+                    else if (singleStep == SteppingGranularity.Instruction)
+                        isRunning = false;
+                }
+
                 if (isRunning != wasRunning)
                 {
                     if (isRunning)
                         debugServer.Interface.SendContinued(new ContinuedEvent { AllThreadsContinued = true });
                     else
                         debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true });
-                }
-
-                if (isRunning)
-                {
-                    vm.Tick();
                 }
             }
 
@@ -158,28 +212,46 @@ namespace Compiler.Server.Debug.Services
             signalIsRunning = false;
         }
 
-        public void StepOver()
+        public void StepOver(SteppingGranularity granularity)
         {
-            //singleStep = true;
+            if (vm == null)
+                return;
+
+            singleStepDirection = SteppingDirection.Over;
+            //singleStepFrame = vm.Stack.Peek();
+            singleStepFrameDepth = vm.Stack.Count;
+            singleStep = granularity;
             signalIsRunning = true;
         }
 
-        public void StepIn()
+        public void StepIn(SteppingGranularity granularity)
         {
-            //singleStep = true;
+            if (vm == null)
+                return;
+
+            singleStepDirection = SteppingDirection.In;
+            //singleStepFrame = vm.Stack.Peek();
+            singleStepFrameDepth = vm.Stack.Count;
+            singleStep = granularity;
             signalIsRunning = true;
         }
 
-        public void StepOut()
+        public void StepOut(SteppingGranularity granularity)
         {
-            //singleStep = true;
+            if (vm == null)
+                return;
+
+            singleStepDirection = SteppingDirection.Out;
+            //singleStepFrame = vm.Stack.Skip(1).FirstOrDefault();
+            singleStepFrameDepth = vm.Stack.Count;
+            singleStep = granularity;
             signalIsRunning = true;
         }
 
         // TODO Make this a property?
         public IReadOnlyList<StackFrame> ResolveStackTrace()
         {
-            if (vm == null)
+            if (vm == null || artifact == null)
                 return Array.Empty<StackFrame>();
 
             var result = new List<StackFrame>();
@@ -207,7 +279,7 @@ namespace Compiler.Server.Debug.Services
                     Column = startColumn,
                     EndLine = endLine,
                     EndColumn = endColumn,
-                    InstructionPointerReference = frame.IP.ToString(),
+                    InstructionPointerReference = ResolveInstructionPointerReference(frame, frame.IP)
                 });
             }
 
@@ -308,23 +380,26 @@ namespace Compiler.Server.Debug.Services
             if (vm == null)
                 return Array.Empty<DisassembledInstruction>();
 
-            int line = -1;
-
             var frame = vm.Stack.Peek();
             var result = new List<DisassembledInstruction>();
             for (var i = 0; i < frame.Function.Body.Instructions.Count; ++i)
             {
                 var instruction = frame.Function.Body.Instructions[i];
                 
-                if (instruction.StartToken != null)
-                    line = instruction.StartToken.Line;
-
                 result.Add(new DisassembledInstruction
                 {
-                    Address = i.ToString("G"),
-                    Instruction = (instruction.StartToken != null ? "# " : "  ") + instruction.ToString(),
+                    Address = ResolveInstructionPointerReference(frame, i) ?? "0",
+                    Instruction = instruction.DebugSymbol?.Boundary switch
+                    {
+                        eInstructionBoundary.Expression => "# " + instruction,
+                        eInstructionBoundary.Statement  => "$ " + instruction,
+                        _ => "  " + instruction
+                    },
                     Location = new Source { Path = frame.Function.Source.Filename },
-                    Line = line
+                    Line = instruction.DebugSymbol?.StartToken.Line,
+                    Column = instruction.DebugSymbol?.StartToken.Column,
+                    EndLine = instruction.DebugSymbol?.EndToken.Line,
+                    EndColumn = instruction.DebugSymbol?.EndToken.Column
                 });
             }
 
@@ -376,6 +451,14 @@ namespace Compiler.Server.Debug.Services
             }
         }
 
+        private string? ResolveInstructionPointerReference(VirtualMachine2.Frame frame, int offset)
+        {
+            if (artifact == null)
+                return null;
+
+            return "0x" + (artifact.Functions.IndexOf(frame.Function) * 0x1000 + offset).ToString("X8");
+        }
+
         private sealed record CobBreakpoint(
            DebuggerService Debugger,
             string Path,
@@ -388,12 +471,12 @@ namespace Compiler.Server.Debug.Services
             {
                 var preambleLines = 1; // TODO Implement, obviously
 
-                var token = frame.Function.Body.Instructions[frame.IP].StartToken;
+                var token = frame.Function.Body.Instructions[frame.IP].DebugSymbol?.StartToken;
                 if (token == null)
                     return false;
 
                 if (!Path.Equals(token.Filename, StringComparison.OrdinalIgnoreCase)
-                    ||  Line != token.Line - preambleLines)
+                ||  Line != token.Line - preambleLines)
                     return false;
 
                 if (Condition != null)
@@ -402,35 +485,12 @@ namespace Compiler.Server.Debug.Services
                 return true;
             }
         }
+    }
 
-        private sealed class OutputStreamWriter : StreamWriter
-        {
-            private readonly StringBuilder builder;
-            private readonly DebuggerService debugger;
-
-            public OutputStreamWriter(DebuggerService debugger, Stream stream, Encoding encoding)
-                : base(stream, encoding, leaveOpen: true)
-            {
-                this.debugger = debugger;
-
-                builder = new StringBuilder();
-            }
-
-            public override void Write(char value)
-            {
-                builder.Append(value);
-                if (value == '\n' || builder.Length > 512)
-                {
-                    var result = builder.ToString();
-                    debugger.SendOutput(OutputEventCategory.StandardOutput, result);
-                    builder.Clear();
-                }
-            }
-
-            public override void Flush()
-            {
-                base.Flush();
-            }
-        }
+    internal enum SteppingDirection
+    {
+        Over,
+        In,
+        Out
     }
 }

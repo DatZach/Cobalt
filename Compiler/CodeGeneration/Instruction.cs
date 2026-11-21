@@ -17,9 +17,7 @@ namespace Compiler.CodeGeneration
 
         public IReadOnlyList<Operand>? D { get; init; }
 
-        public Token? StartToken { get; set; } = null;// TODO Eww, move to seperate debug symbol
-
-        public Token? EndToken { get; set; } = null;
+        public InstructionDebugSymbol? DebugSymbol { get; set; } // TODO Split debug symbols into a different location
 
         public override string ToString()
         {
@@ -31,7 +29,7 @@ namespace Compiler.CodeGeneration
             
             return Opcode.ToString();
         }
-    }   
+    }
 
     internal sealed record Operand
     {
@@ -239,5 +237,21 @@ namespace Compiler.CodeGeneration
         ImmediateReal,
         ImmediateReal32,
         ImmediateReal64
+    }
+
+    internal sealed record InstructionDebugSymbol
+    {
+        public eInstructionBoundary Boundary { get; init; }
+
+        public Token StartToken { get; init; }
+
+        public Token EndToken { get; init; }
+    }
+
+    internal enum eInstructionBoundary
+    {
+        None,
+        Expression,
+        Statement
     }
 }

@@ -508,7 +508,7 @@ namespace Compiler.CodeGeneration
                         dstOperand,
                         rhs.Operand
                     );
-                    CurrentFunction.Body.EmitDebugStepBoundary(expression);
+                    CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
 
                     rhs.Free();
                 }
@@ -850,6 +850,8 @@ namespace Compiler.CodeGeneration
             }
             else
                 CurrentFunction.Body.Emit(Opcode.Return);
+
+            CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
 
             return null;
         }
@@ -1232,7 +1234,7 @@ namespace Compiler.CodeGeneration
 
                 var c = CurrentFunction.AllocateRegisterStorage(cType);
                 CurrentFunction.Body.Emit(Opcode.New, c.Operand, cType.ToOperand(artifact));
-                CurrentFunction.Body.EmitDebugStepBoundary(expression);
+                CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Expression);
 
                 if (expression.Left is EmptyExpression)
                     a = new Storage(bType, Operand.ImmediateUnsigned(0));
@@ -1284,7 +1286,7 @@ namespace Compiler.CodeGeneration
                     var flags = Opflag.None;
                     if (flagSuppressOverflow) flags |= Opflag.SuppressOverflow;
                     CurrentFunction.Body.Emit(binOpcode, flags, c.Operand, a!.Operand, b!.Operand);
-                    CurrentFunction.Body.EmitDebugStepBoundary(expression);
+                    CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Expression);
                 
                     b.Free();
                     a.Free();
@@ -1305,7 +1307,7 @@ namespace Compiler.CodeGeneration
                         c.Operand,
                         new[] { a!.Operand, b!.Operand }
                     );
-                    CurrentFunction.Body.EmitDebugStepBoundary(expression);
+                    CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Expression);
                 
                     b.Free();
                     a.Free();
@@ -1347,7 +1349,7 @@ namespace Compiler.CodeGeneration
                     return null;
                 }
 
-                CurrentFunction.Body.EmitDebugStepBoundary(expression);
+                CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
 
                 AssignmentRHS = a;
                     expression.Left.Accept(this)?.Free();
@@ -2016,7 +2018,7 @@ namespace Compiler.CodeGeneration
                 retStorage?.Operand ?? Operand.None,
                 arguments.Select(x => x.Operand).ToList()
             );
-            CurrentFunction.Body.EmitDebugStepBoundary(expression);
+            CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Expression);
 
             if (function.ReturnType.HasErrorFlag && conditionalStack <= 0 && retStorage != null)
             {
