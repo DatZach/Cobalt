@@ -1,4 +1,5 @@
-﻿using Compiler.Lexer;
+﻿using System.Text;
+using Compiler.Lexer;
 using Compiler.Ast.Expressions;
 using Compiler.Ast.Expressions.Statements;
 
@@ -8,15 +9,31 @@ namespace Compiler.Ast.Parselets.Statements
     {
         public Expression Parse(Parser parser, Token token)
         {
-            var libraryExpr = parser.Take(TokenType.Identifier);
-            var symbolName = parser.MatchAndTakeToken(TokenType.Identifier);
-            var functionSignature = symbolName != null ? parser.ParseExpression() : null;
+            var sourceFile = new StringBuilder(128);
+            while (true)
+            {
+                Token? identToken;
+                if ((identToken = parser.MatchAndTakeToken(TokenType.Identifier)) != null)
+                    sourceFile.Append(identToken.Value);
+                else if ((identToken = parser.MatchAndTakeToken(TokenType.Multiply)) != null)
+                    sourceFile.Append(identToken.Value);
+                else
+                    parser.Messages.Add(Message.UnexpectedToken2, token, "identifier or *", token);
 
-            return new ImportExpression(
+                if ((identToken = parser.MatchAndTakeToken(TokenType.Dot)) != null)
+                    sourceFile.Append(identToken.Value);
+                else
+                    break;
+            }
+
+            var symbolName = parser.MatchAndTakeToken(TokenType.Identifier);
+            var symbolTypeName = parser.ParseTypeName();
+
+            return new ImportStatement(
                 token,
-                libraryExpr.Value,
+                sourceFile.ToString(),
                 symbolName?.Value,
-                functionSignature as FunctionExpression
+                symbolTypeName
             );
         }
     }

@@ -1,6 +1,7 @@
-﻿using System.Runtime.CompilerServices;
+﻿using Compiler.Ast;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 using System.Text;
-using Compiler.Ast;
 
 namespace Compiler.Lexer
 {
@@ -47,28 +48,28 @@ namespace Compiler.Lexer
                 var ch = PeekChar();
                 var chNext = PeekChar(1);
 
-                // String
-                if (ch == '"')
+                // String / Character
+                if (ch == '"' || ch == '\'')
                 {
-                    var hasInvalidEscape = false;
                     stringBuilder.Clear();
 
-                    TakeChar();
+                    var delim = TakeChar();
                     while (index < length)
                     {
                         ch = TakeChar();
-                        if (ch == '\"')
+                        if (ch == delim)
                             break;
 
                         stringBuilder.Append(ch);
                     }
 
-                    var strToken = YieldToken(TokenType.String, stringBuilder.ToString());
+                    var strToken = YieldToken(
+                        delim == '"' ? TokenType.String : TokenType.Character,
+                        stringBuilder.ToString()
+                    );
 
                     if (index >= length)
                         messages.Add(Message.StringUnterminated, strToken);
-                    if (hasInvalidEscape)
-                        messages.Add(Message.StringIllegalEscape, strToken);
 
                     continue;
                 }
@@ -78,7 +79,7 @@ namespace Compiler.Lexer
                 {
                     ident = TakeWhile(c => char.IsLetterOrDigit(c) || c == '_');
                     YieldToken(
-                        Keywords.TryGetValue(ident, out var keywordType) ? keywordType : TokenType.Identifier,
+                        Keywords.GetValueOrDefault(ident, TokenType.Identifier),
                         ident
                     );
                     continue;
@@ -101,7 +102,7 @@ namespace Compiler.Lexer
                         hasBinSpecified = true;
 
                     var startIndex = index;
-                    ident = TakeWhile(c =>
+                    ident = TakeWhile((c, cn) =>
                     {
                         if (c == '_')
                             return true;
@@ -112,7 +113,7 @@ namespace Compiler.Lexer
                             return true;
                         }
 
-                        if (!hasDecimal && c == '.')
+                        if (!hasDecimal && c == '.' && char.IsNumber(cn))
                         {
                             if (hasHexSpecified || hasBinSpecified)
                                 return false;
@@ -121,7 +122,7 @@ namespace Compiler.Lexer
                             return true;
                         }
 
-                        if (!hasType && (c == 'u' || c == 's' || c == 'f'))
+                        if (!hasType && (c == 'u' || c == 's' || c == 'r'))
                         {
                             hasType = true;
                             return true;
@@ -131,14 +132,14 @@ namespace Compiler.Lexer
                         {
                             if (c == 'x' && index == startIndex + 1)
                                 return true;
-                            return IsHexChar(c);
+                            return char.IsLetterOrDigit(c);
                         }
 
                         if (hasBinSpecified)
                         {
                             if (c == 'b' && index == startIndex + 1)
                                 return true;
-                            return IsBinChar(c);
+                            return char.IsLetterOrDigit(c);
                         }
 
                         return char.IsDigit(c);
@@ -173,7 +174,7 @@ namespace Compiler.Lexer
                 ident = TakeWhile(x => !char.IsWhiteSpace(x));
 
                 // ERROR CONDITION - UNEXPECTED TOKEN
-                var errToken = YieldToken(TokenType.Error, ident);
+                var errToken = YieldToken(TokenType.IllegalToken, ident);
                 messages.Add(Message.UnexpectedToken0, errToken);
             }
 
@@ -284,6 +285,23 @@ namespace Compiler.Lexer
             return source.Substring(i, index - i);
         }
 
+        // TODO ReadOnlySpan?
+        private string TakeWhile(Func<char, char, bool> condition)
+        {
+            int i = index;
+            while(index < length)
+            {
+                var ch0 = PeekChar();
+                var ch1 = PeekChar(1);
+                if (!condition(ch0, ch1))
+                    break;
+
+                TakeChar();
+            }
+
+            return source.Substring(i, index - i);
+        }
+
         private char TakeChar()
         {
             char result = PeekChar();
@@ -312,8 +330,19 @@ namespace Compiler.Lexer
 
         public static IReadOnlyList<Token> Tokenize(string source, string filename, MessageCollection messages)
         {
-            var tokenizer = new Tokenizer(source, filename, messages);
-            return tokenizer.Tokenize();
+            try
+            {
+                stopwatch.Start();
+                var tokenizer = new Tokenizer(source, filename, messages);
+                return tokenizer.Tokenize();
+            }
+            finally
+            {
+                stopwatch.Stop();
+            }
         }
+
+        public static long TotalMilliseconds => stopwatch.ElapsedMilliseconds;
+        private static readonly Stopwatch stopwatch = new ();
     }
 }

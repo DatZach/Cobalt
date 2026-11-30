@@ -1,5 +1,4 @@
 ﻿using System.Collections;
-using System.Runtime.CompilerServices;
 
 namespace Compiler.Lexer
 {
@@ -13,28 +12,83 @@ namespace Compiler.Lexer
             Operators = new OperatorDictionary
             {
                 [";"] = TokenType.Semicolon,
-                [","] = TokenType.Comma,
-                [":"] = TokenType.Colon,
-                ["="] = TokenType.Assign,
-                ["..."] = TokenType.Spread,
-
                 ["("] = TokenType.LeftParen,
                 [")"] = TokenType.RightParen,
                 ["{"] = TokenType.LeftBrace,
                 ["}"] = TokenType.RightBrace,
+                ["["] = TokenType.LeftSquare,
+                ["]"] = TokenType.RightSquare,
+                [","] = TokenType.Comma,
+                ["."] = TokenType.Dot,
+                [":"] = TokenType.Colon,
+                ["`"] = TokenType.Generic,
+                ["..."] = TokenType.Spread,
+                [".."] = TokenType.Range,
+                ["..="] = TokenType.RangeInclusive,
+                ["..+"] = TokenType.RangeLength,
+                ["..^"] = TokenType.RangeTerminal,
+                ["=>"] = TokenType.FatArrow,
                 
                 ["+"] = TokenType.Add,
                 ["-"] = TokenType.Subtract,
                 ["*"] = TokenType.Multiply,
+                ["**"] = TokenType.Exponent,
                 ["/"] = TokenType.Divide,
-                ["%"] = TokenType.Modulo,
+                ["/^"] = TokenType.DivideCeil,
+                ["/~"] = TokenType.DivideFloor,
+                ["%"] = TokenType.Remainder,
+                ["%%"] = TokenType.Modulo,
                 ["<<"] = TokenType.BitLeftShift,
                 [">>"] = TokenType.BitRightShift,
+                ["<<<"] = TokenType.BitLeftRotate,
+                [">>>"] = TokenType.BitRightRotate,
+                ["<<|"] = TokenType.BitPack,
+                ["<=>"] = TokenType.Sign,
                 ["&"] = TokenType.BitAnd,
                 ["|"] = TokenType.BitOr,
                 ["^"] = TokenType.BitXor,
+                ["!"] = TokenType.Not,
+                ["~"] = TokenType.BitNot,
+                ["?"] = TokenType.Question,
+                ["#"] = TokenType.Hash,
 
-                ["=>"] = TokenType.FatArrow
+                ["&&"] = TokenType.ConditionalAnd,
+                ["||"] = TokenType.ConditionalOr,
+                ["=="] = TokenType.Equals,
+                ["!="] = TokenType.NotEquals,
+                ["<="] = TokenType.LessThanOrEquals,
+                [">="] = TokenType.MoreThanOrEquals,
+                ["<"] = TokenType.LessThan,
+                [">"] = TokenType.MoreThan,
+                
+                ["="] = TokenType.Assign,
+                [":="] = TokenType.UnionAssign,
+                ["+="] = TokenType.AddAssign,
+                ["-="] = TokenType.SubtractAssign,
+                ["*="] = TokenType.MultiplyAssign,
+                ["/="] = TokenType.DivideAssign,
+                ["/^="] = TokenType.DivideCeilAssign,
+                ["/~="] = TokenType.DivideFloorAssign,
+                ["%="] = TokenType.RemainderAssign,
+                ["%%="] = TokenType.ModuloAssign,
+                ["<<="] = TokenType.BitLeftShiftAssign,
+                [">>="] = TokenType.BitRightShiftAssign,
+                ["<<<="] = TokenType.BitLeftRotateAssign,
+                [">>>="] = TokenType.BitRightRotateAssign,
+                ["&="] = TokenType.BitAndAssign,
+                ["|="] = TokenType.BitOrAssign,
+                ["^="] = TokenType.BitXorAssign,
+
+                ["::"] = TokenType.Is,
+                ["!::"] = TokenType.IsNot,
+
+                ["?."] = TokenType.NilDot,
+                ["??"] = TokenType.NilCoalesce,
+                ["!."] = TokenType.ErrorDot,
+                ["!!"] = TokenType.ErrorCoalesce,
+                ["?!"] = TokenType.NilErrorCoalesce,
+
+                ["@"] = TokenType.At
             };
             
             Keywords = new Dictionary<string, TokenType>
@@ -42,36 +96,46 @@ namespace Compiler.Lexer
                 ["artifact"] = TokenType.Artifact,
                 ["import"] = TokenType.Import,
                 ["export"] = TokenType.Export,
+
+                ["module"] = TokenType.Module,
+                ["using"] = TokenType.Using,
+                ["type"] = TokenType.Type,
+                ["function"] = TokenType.Function,
+                ["mixin"] = TokenType.Mixin,
+                ["construct"] = TokenType.Construct,
+                ["destruct"] = TokenType.Destruct,
+                ["index"] = TokenType.Indexer,
+                ["error"] = TokenType.Error,
+
+                ["true"] = TokenType.True,
+                ["false"] = TokenType.False,
+                ["nil"] = TokenType.Nil,
+
+                ["final"] = TokenType.Final,
                 ["const"] = TokenType.Const,
-                ["fn"] = TokenType.Function,
-                ["return"] = TokenType.Return,
-                ["aot"] = TokenType.AheadOfTime,
+                ["var"] = TokenType.Var,
 
                 ["machine"] = TokenType.Machine,
-                ["stdcall"] = TokenType.StdCall,
+                ["shell"] = TokenType.Shell,
+                ["defer"] = TokenType.Defer,
+                ["if"] = TokenType.If,
+                ["else"] = TokenType.Else,
+                ["for"] = TokenType.For,
+                ["while"] = TokenType.While,
+                ["in"] = TokenType.In,
+                ["given"] = TokenType.Given,
+                ["return"] = TokenType.Return,
+                ["break"] = TokenType.Break,
+                ["continue"] = TokenType.Continue,
+                ["lens"] = TokenType.Lens,
+                ["aot"] = TokenType.AheadOfTime,
+                ["jit"] = TokenType.JustInTime,
+                ["unchecked"] = TokenType.Unchecked,
+
                 ["ccall"] = TokenType.CCall,
+                ["stdcall"] = TokenType.StdCall,
                 ["nakedcall"] = TokenType.NakedCall
             };
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        public static bool IsKeyword(string ident)
-        {
-            return Keywords.ContainsKey(ident);
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool IsHexChar(char ch)
-        {
-            return char.IsDigit(ch)
-                || (ch >= 'a' && ch <= 'f')
-                || (ch >= 'A' && ch <= 'F');
-        }
-
-        [MethodImpl(MethodImplOptions.AggressiveInlining)]
-        private static bool IsBinChar(char ch)
-        {
-            return ch == '0' || ch == '1';
         }
 
         private sealed class OperatorDictionary : IEnumerable<object>

@@ -1,48 +1,65 @@
-﻿using System;
-using Compiler.Ast.Expressions.Statements;
+﻿using System.Diagnostics;
+using Compiler.CodeGeneration.Artifacts;
 
 namespace Compiler.CodeGeneration
 {
     internal static class ArtifactFactory
     {
-        private readonly static Dictionary<string, ArtifactAssembler> platforms;
+        private static readonly Dictionary<string, ArtifactAssembler> architectures;
 
         static ArtifactFactory()
         {
-            platforms = new Dictionary<string, ArtifactAssembler>();
+            architectures = new Dictionary<string, ArtifactAssembler>();
 
             var asm = typeof(ArtifactFactory).Assembly;
 
             var types = asm.GetTypes().Where(myType =>
-                myType.IsClass && !myType.IsAbstract && myType.IsSubclassOf(typeof(ArtifactAssembler)));
+               myType.IsClass && !myType.IsAbstract && myType.IsSubclassOf(typeof(ArtifactAssembler)));
             foreach (var type in types)
             {
                 var assembler = (ArtifactAssembler)Activator.CreateInstance(type);
-                foreach (var platform in assembler.SupportedPlatforms)
-                    platforms.Add(platform, assembler);
+                foreach (var architecture in assembler.SupportedArchitectures)
+                    architectures.Add(architecture, assembler);
             }
         }
 
-        public static void Assemble(Compiler compiler)
+        public static void Assemble(Artifact artifact)
         {
-            foreach (var artifact in compiler.Artifacts)
+            try
             {
-                if (!platforms.TryGetValue(artifact.Platform, out var platform))
-                    throw new Exception($"Unsupported artifact platform '{artifact.Platform}'");
+                stopwatch.Start();
+                foreach (var directive in artifact.ArtifactDirectives)
+                {
+                    if (!architectures.TryGetValue(directive.Architecture, out var architecture))
+                        throw new Exception($"Unsupported artifact architecture '{directive.Architecture}'");
 
-                var outputFilename = artifact.Filename
-                                  ?? Path.ChangeExtension(Program.Config.EntrySourceFile, platform.DefaultExtension);
-                platform.Assemble(compiler, artifact, outputFilename);
+                    var outputFilename = directive.Filename != null
+                                       ? Path.Combine(Program.SourceDirectory, directive.Filename)
+                                       : Path.ChangeExtension(Program.Config.EntrySourceFilePath, architecture.DefaultExtension);
+
+                    architecture.Assemble(artifact, directive, outputFilename);
+                }
+            }
+            finally
+            {
+                stopwatch.Stop();
             }
         }
+
+        public static bool IsArchitectureSupported(string key) => architectures.ContainsKey(key);
+
+        public static long TotalMilliseconds => stopwatch.ElapsedMilliseconds;
+        private static readonly Stopwatch stopwatch = new ();
     }
 
     internal abstract class ArtifactAssembler
     {
-        public abstract IReadOnlyList<string> SupportedPlatforms { get; }
+        public abstract IReadOnlyList<string> SupportedArchitectures { get; }
 
         public abstract string DefaultExtension { get; }
+
+        public abstract int BusWidth { get; }
         
-        public abstract void Assemble(Compiler compiler, ArtifactExpression artifact, string outputFilename);
+        public abstract void Assemble(Artifact artifact, ArtifactDirective directive, string outputFilename);
     }
 }

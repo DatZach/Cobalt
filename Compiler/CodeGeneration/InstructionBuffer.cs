@@ -1,10 +1,12 @@
-﻿using System;
+﻿using Compiler.Ast.Expressions;
 
 namespace Compiler.CodeGeneration
 {
     internal sealed class InstructionBuffer
     {
-        public List<Instruction> Instructions => instructions; // TODO Implement interface on base
+        public IReadOnlyList<Instruction> Instructions => instructions;
+
+        public IReadOnlyList<Label> Labels => labels;
 
         private readonly List<Label> labels;
 
@@ -16,20 +18,25 @@ namespace Compiler.CodeGeneration
             labels = new List<Label>(4);
         }
 
-        public void HACK_Optmize()
+        public Label AllocateLabel()
         {
-            instructions.RemoveAll(x =>
-            {
-                return x.Opcode == Opcode.Move
-                       && x.A.Type == x.B.Type
-                       && x.A.Value == x.B.Value;
-            });
+            var label = new Label(this, labels.Count);
+            labels.Add(label);
+
+            return label;
         }
 
-        public void FixLabels()
+        public void EmitDebugStepBoundary(Expression expression, eInstructionBoundary boundary)
         {
-            for (var i = 0; i < labels.Count; ++i)
-                labels[i].Fix();
+            if (instructions.Count == 0)
+                return;
+
+            instructions[^1].DebugSymbol = new InstructionDebugSymbol
+            {
+                Boundary = boundary,
+                StartToken = expression.StartToken,
+                EndToken = expression.EndToken
+            };
         }
 
         public void Emit(Opcode opcode)
@@ -40,7 +47,7 @@ namespace Compiler.CodeGeneration
             });
         }
 
-        public void EmitO(Opcode opcode, Operand oprA)
+        public void Emit(Opcode opcode, Operand oprA)
         {
             instructions.Add(new Instruction
             {
@@ -49,7 +56,7 @@ namespace Compiler.CodeGeneration
             });
         }
 
-        public void EmitOO(Opcode opcode, Operand oprA, Operand oprB)
+        public void Emit(Opcode opcode, Operand oprA, Operand oprB)
         {
             instructions.Add(new Instruction
             {
@@ -59,54 +66,107 @@ namespace Compiler.CodeGeneration
             });
         }
 
-        public void EmitOA(Opcode opcode, Operand oprA, IReadOnlyList<Operand>? argC)
+        public void Emit(Opcode opcode, Opflag flags, Operand oprA, Operand oprB)
+        {
+            instructions.Add(new Instruction
+            {
+                Opcode = opcode,
+                Flags = flags,
+                A = oprA,
+                B = oprB
+            });
+        }
+
+        public void Emit(Opcode opcode, Operand oprA, Operand oprB, Operand oprC)
         {
             instructions.Add(new Instruction
             {
                 Opcode = opcode,
                 A = oprA,
-                C = argC
+                B = oprB,
+                C = oprC
+            });
+        }
+
+        public void Emit(Opcode opcode, Opflag flags, Operand oprA, Operand oprB, Operand oprC)
+        {
+            instructions.Add(new Instruction
+            {
+                Opcode = opcode,
+                Flags = flags,
+                A = oprA,
+                B = oprB,
+                C = oprC
+            });
+        }
+
+        public void Emit(Opcode opcode, Operand oprA, IReadOnlyList<Operand>? argD)
+        {
+            instructions.Add(new Instruction
+            {
+                Opcode = opcode,
+                A = oprA,
+                D = argD
+            });
+        }
+
+        public void Emit(Opcode opcode, Operand oprA, Operand oprB, IReadOnlyList<Operand>? argD)
+        {
+            instructions.Add(new Instruction
+            {
+                Opcode = opcode,
+                A = oprA,
+                B = oprB,
+                D = argD
+            });
+        }
+
+        public void Emit(Opcode opcode, Label label)
+        {
+            instructions.Add(new Instruction
+            {
+                Opcode = opcode,
+                A = Operand.Label(label.Index)
+            });
+        }
+
+        public void Emit(Opcode opcode, Operand oprA, Label label)
+        {
+            instructions.Add(new Instruction
+            {
+                Opcode = opcode,
+                A = oprA,
+                B = Operand.Label(label.Index)
             });
         }
     }
 
     internal sealed class Label
     {
-        private int labelOffset;
+        public int Index { get; }
+
+        public int Location { get; private set; }
 
         private readonly InstructionBuffer buffer;
-        private readonly List<int> patches;
 
-        public Label(InstructionBuffer buffer)
+        public Label(InstructionBuffer buffer, int index)
         {
+            Index = index;
             this.buffer = buffer;
-            patches = new List<int>();
-            labelOffset = 0;
+
+            Location = -1;
         }
 
         public void Mark()
         {
-            labelOffset = buffer.Instructions.Count;
+            if (Location >= 0) throw new InvalidOperationException("Label is already marked");
+
+            Location = buffer.Instructions.Count;
         }
 
-        public void PatchHere()
+        public override string ToString()
         {
-            //buffer.Instructions.Last().Operand.IntValue = 0;
-            patches.Add(buffer.Instructions.Count - 1);
-        }
-
-        public void Fix()
-        {
-            for (var i = 0; i < patches.Count; i++)
-            {
-                //var offset = patches[i];
-                //buffer.Instructions[offset].A!.Value = labelOffset;
-            }
-        }
-
-        public void ClearPatches()
-        {
-            patches.Clear();
+            return $".label_{Index}";
         }
     }
 }

@@ -1,12 +1,18 @@
-﻿using System.Runtime.CompilerServices;
+﻿using Compiler.Ast.Expressions;
+using Compiler.Ast.Expressions.Statements;
+using Compiler.Ast.Parselets.Statements;
+using Compiler.CodeGeneration.Artifacts;
 using Compiler.Lexer;
-using Compiler.Ast.Expressions;
+using System.Diagnostics;
+using System.Runtime.CompilerServices;
 
 namespace Compiler.Ast
 {
     internal sealed partial class Parser
     {
         public MessageCollection Messages { get; }
+
+        public bool IsEndOfStream => Peek().Type == TokenType.EndOfStream;
 
         private int readIndex;
 
@@ -18,15 +24,21 @@ namespace Compiler.Ast
             Messages = messages ?? throw new ArgumentNullException(nameof(messages));
         }
 
-        public Expression ParseExpression(int precedence = 0, bool isConditional = false)
+        // TODO Parse<T>, type validation on resulting T throws message ExpectedExpressionOfTypeT
+
+        public Expression ParseExpression(int precedence = 0, bool isConditional = false, bool allowEmpty = false)
         {
-            var token = Take();
+            var token = Peek();
 
             if (!ExpressionPrefixParselets.TryGetValue(token.Type, out var prefixExpression))
             {
-                Messages.Add(Message.UnexpectedToken1, token, token.Type.GetDescription());
+                if (!allowEmpty)
+                    Messages.Add(Message.UnexpectedToken1, token, token.Type.GetDescription());
+
                 return new EmptyExpression(token);
             }
+
+            Take();
 
             var left = prefixExpression.Parse(this, token);
             while(GetPrecedence(isConditional) > precedence)
@@ -80,12 +92,194 @@ namespace Compiler.Ast
         {
             var expressions = new List<Expression>();
 
-            while(!Match(TokenType.EndOfStream))
-                expressions.Add(ParseBlock());
+            Expression? expr = null;
+            while (!Match(TokenType.EndOfStream) && expr is not EmptyExpression)
+            {
+                expr = ParseBlock();
+                expressions.Add(expr);
+            }
 
             return new ScriptExpression(Take(), expressions);
         }
 
+        private static int uniqueId;
+
+        public TypeName? ParseTypeName()
+        {
+            // TODO Don't throw exceptions, log errors
+
+            eTypeName type;
+            string? identifier = null;
+            TypeName.FunctionSignature? function = null;
+            RecordStatement? record = null;
+            TypeName? union = null;
+            List<TypeName>? generic = null;
+            bool isArray = false;
+            bool isErrorable = false;
+            bool isNillable = false;
+            bool isConst = false;
+
+            // Prefix
+            if (Match(TokenType.Generic))
+            {
+                generic = new List<TypeName>();
+                while (MatchAndTakeToken(TokenType.Generic) != null)
+                {
+                    if (MatchAndTakeToken(TokenType.LeftParen) != null)
+                    {
+                        var g = ParseTypeName();
+                        if (g == null) return null;
+                        generic.Add(g);
+                        Take(TokenType.RightParen);
+                    }
+                    else
+                        generic.Add(TypeName.FromIdentifier(Take(TokenType.Identifier).Value));
+                }
+            }
+
+            // Body
+            if (Match(TokenType.Identifier) || Match(TokenType.Error) || Match(TokenType.Nil))
+            {
+                type = eTypeName.Identifier;
+                identifier = Take().Value;
+
+                while (MatchAndTakeToken(TokenType.Dot) != null)
+                {
+                    var subIdent = Take(TokenType.Identifier).Value;
+                    identifier += '.' + subIdent;
+                }
+
+                if (Match(TokenType.Generic))
+                {
+                    if (generic != null)
+                        throw new Exception("Illegal type name");
+
+                    generic = new List<TypeName>();
+                    while (MatchAndTakeToken(TokenType.Generic) != null)
+                        generic.Add(new TypeName { Type = eTypeName.Identifier, Identifier = Take(TokenType.Identifier).Value });
+                }
+            }
+            else if (Match(TokenType.Function))
+            {
+                var parameters = new List<TypeName.FunctionSignature.Parameter>();
+
+                Take(TokenType.Function);
+                Take(TokenType.LeftParen);
+                while (!Match(TokenType.RightParen))
+                {
+                    var isSpread = MatchAndTakeToken(TokenType.Spread) != null;
+                    var parameterTypeName = ParseTypeName() ?? throw new Exception("Illegal parameter type");
+                    var parameterName = Take(TokenType.Identifier).Value;
+                    
+                    parameters.Add(new TypeName.FunctionSignature.Parameter
+                    {
+                        Name = parameterName,
+                        TypeName = parameterTypeName,
+                        IsSpread = isSpread
+                    });
+
+                    if (MatchAndTakeToken(TokenType.Comma) == null)
+                        break;
+                }
+                Take(TokenType.RightParen);
+
+                var returnType = ParseTypeName();
+
+                CallingConvention callingConvention;
+                if (MatchAndTakeToken(TokenType.Comma) != null)
+                {
+                    if (MatchAndTakeToken(TokenType.CCall) != null)
+                        callingConvention = CallingConvention.CCall;
+                    else if (MatchAndTakeToken(TokenType.StdCall) != null)
+                        callingConvention = CallingConvention.StdCall;
+                    else if (MatchAndTakeToken(TokenType.NakedCall) != null)
+                        callingConvention = CallingConvention.NakedCall;
+                    else
+                        throw new Exception("Expected calling convention");
+                }
+                else
+                    callingConvention = CallingConvention.Default;
+
+                type = eTypeName.FunctionSignature;
+                function = new TypeName.FunctionSignature
+                {
+                    Parameters = parameters,
+                    ReturnTypeName = returnType,
+                    CallingConvention = callingConvention
+                };
+            }
+            else if (Match(TokenType.LeftParen))
+            {
+                var token = Take();
+                type = eTypeName.RecordSignature;
+                record = (RecordStatement)RecordParselet.Instance.Parse(this, token);
+            }
+            else if (Match(TokenType.LeftBrace))
+            {
+                var token = Take();
+                type = eTypeName.RecordSignature;
+                record = (RecordStatement)RecordParselet.Instance.Parse(this, token);
+            }
+            else if (Match(TokenType.Error)) // Unary !
+                type = eTypeName.None;
+            else
+                return null;
+
+            // Suffixes
+            if (Match(TokenType.LeftSquare))
+            {
+                Take(TokenType.LeftSquare);
+                Take(TokenType.RightSquare);
+                isArray = true;
+            }
+
+            if (Match(TokenType.NilErrorCoalesce))
+            {
+                Take(TokenType.NilErrorCoalesce);
+                isNillable = true;
+                isErrorable = true;
+            }
+
+            if (Match(TokenType.Question))
+            {
+                Take(TokenType.Question);
+                isNillable = true;
+            }
+
+            if (Match(TokenType.Not))
+            {
+                Take(TokenType.Not);
+                isErrorable = true;
+            }
+
+            if (Match(TokenType.BitOr))
+            {
+                Take(TokenType.BitOr);
+                union = ParseTypeName();
+            }
+
+            if (Match(TokenType.BitXor))
+            {
+                Take(TokenType.BitXor);
+                isConst = true;
+            }
+
+            return new TypeName
+            {
+                Type = type,
+                Identifier = identifier,
+                Function = function,
+                Record = record,
+                Union = union,
+                Generic = generic,
+                IsArray = isArray,
+                IsErrorable = isErrorable,
+                IsNillable = isNillable,
+                IsConst = isConst
+            };
+        }
+
+        // TODO Replace with bool MatchAndTake(TokenType type) + bool MatchAndTake(TokenType type, out Token value)
         public Token? MatchAndTakeToken(TokenType type)
         {
             var token = Peek();
@@ -129,6 +323,14 @@ namespace Compiler.Ast
             return tokens[readIndex];
         }
 
+        public Token Peek(int offset)
+        {
+            if (readIndex + offset >= tokens.Count)
+                return Token.EndOfStream;
+
+            return tokens[readIndex + offset];
+        }
+
         private int GetPrecedence(bool isConditional)
         {
             var type = Peek().Type;
@@ -141,8 +343,28 @@ namespace Compiler.Ast
 
         public static ScriptExpression Parse(IReadOnlyList<Token> tokens, MessageCollection messages)
         {
-            var parser = new Parser(tokens, messages);
-            return parser.ParseScript();
+            try
+            {
+                stopwatch.Start();
+                var parser = new Parser(tokens, messages);
+                return parser.ParseScript();
+            }
+            finally
+            {
+                stopwatch.Stop();
+            }
+        }
+
+        public static long TotalMilliseconds => stopwatch.ElapsedMilliseconds;
+        private static readonly Stopwatch stopwatch = new ();
+    }
+
+    internal sealed class FatalParserException : Exception
+    {
+        public FatalParserException(string message)
+            : base(message)
+        {
+
         }
     }
 }

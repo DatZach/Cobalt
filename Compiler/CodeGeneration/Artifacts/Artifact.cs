@@ -1,0 +1,37 @@
+﻿namespace Compiler.CodeGeneration.Artifacts
+{
+    internal sealed class Artifact
+    {
+        public List<ArtifactDirective> ArtifactDirectives { get; }
+
+        public List<Import> Imports { get; }
+
+        public List<Export> Exports { get; }
+
+        public List<Module> Modules { get; }
+
+        public List<RecordType> RecordTypes { get; }
+
+        public List<Function> Functions { get; }
+
+        public List<Variable> Globals { get; }
+
+        public List<CobType> Types { get; }
+
+        public Function? EntryFunction { get; set; }
+
+        public DebugSymbols DebugSymbols { get; }
+
+        public Artifact()
+        {
+            ArtifactDirectives = new List<ArtifactDirective>();
+            Imports = new List<Import>();
+            Exports = new List<Export>();
+            Modules = new List<Module>();
+            RecordTypes = new List<RecordType>();
+            Functions = new List<Function>();
+            Globals = new List<Variable>();
+            Types = new List<CobType>();
+        }
+    }
+}
