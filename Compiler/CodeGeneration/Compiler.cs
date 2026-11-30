@@ -2119,8 +2119,7 @@ namespace Compiler.CodeGeneration
 
             contextStack.Pop();
 
-            using var vm = new VirtualMachine(artifact);
-            var result = vm.ExecuteFunction(function);
+            var result = VirtualMachine.ExecuteFunction(artifact, function);
 
             return result != null
                  ? new Storage(function.ReturnType, Operand.Immediate(result.IntValue, function.ReturnType))
@@ -2757,8 +2756,7 @@ namespace Compiler.CodeGeneration
 
                 contextStack.Pop();
 
-                using var vm = new VirtualMachine(artifact);
-                var result = vm.ExecuteFunction(function);
+                var result = VirtualMachine.ExecuteFunction(artifact, function);
 
                 if (result == null || result.IntValue != 1)
                 {

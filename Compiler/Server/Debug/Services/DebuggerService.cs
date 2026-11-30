@@ -16,9 +16,8 @@ namespace Compiler.Server.Debug.Services
         private bool? signalIsRunning;
         private SteppingGranularity? singleStep;
         private SteppingDirection singleStepDirection;
-        //private VirtualMachine2.Frame? singleStepFrame;
         private int singleStepFrameDepth;
-        private VirtualMachine2? vm;
+        private VirtualMachine? vm;
         private Artifact? artifact;
 
         private readonly List<CobBreakpoint> breakpoints;
@@ -66,7 +65,7 @@ namespace Compiler.Server.Debug.Services
                     return;
                 }
 
-                vm = new VirtualMachine2(artifact);
+                vm = new VirtualMachine(artifact);
                 vm.OnExceptionOccurred += VirtualMachine_OnExceptionOccurred;
                 vm.Push(artifact.EntryFunction, new List<CodeGeneration.Artifacts.Variable>(), null);
 
@@ -316,7 +315,7 @@ namespace Compiler.Server.Debug.Services
             var result = new List<Variable>();
             var frame = vm.Stack.Peek();
 
-            result.AddRange(frame.Parameters.Where(x => x != null).Select(x => new Variable
+            result.AddRange(frame.Arguments.Where(x => x != null).Select(x => new Variable
             {
                 Name = x.Name,
                 Value = x.Value?.ToString() ?? "(null)",
@@ -356,7 +355,7 @@ namespace Compiler.Server.Debug.Services
             int idx;
             var frame = vm.Stack.Peek();
             if ((idx = IndexOf(frame.Function.Parameters, expression)) != -1)
-                return frame.Parameters[idx];
+                return frame.Arguments[idx];
 
             if ((idx = IndexOf(frame.Function.Locals, expression)) != -1)
                 return frame.Locals[idx];
@@ -451,7 +450,7 @@ namespace Compiler.Server.Debug.Services
             }
         }
 
-        private string? ResolveInstructionPointerReference(VirtualMachine2.Frame frame, int offset)
+        private string? ResolveInstructionPointerReference(VirtualMachine.Frame frame, int offset)
         {
             if (artifact == null)
                 return null;
@@ -467,7 +466,7 @@ namespace Compiler.Server.Debug.Services
             string? Condition,
             string? LogMessage
         ) {
-            public bool IsTriggered(VirtualMachine2.Frame frame)
+            public bool IsTriggered(VirtualMachine.Frame frame)
             {
                 var preambleLines = 1; // TODO Implement, obviously
 

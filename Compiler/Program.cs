@@ -117,7 +117,6 @@ namespace Compiler
             if (artifact.ArtifactDirectives.Count == 0)
             {
                 swRuntime = Stopwatch.StartNew();
-                using var vm = new VirtualMachine(artifact);
                 if (artifact.EntryFunction == null)
                 {
                     Console.WriteLine("Aborting. No artifact specified, and no Main function exported.");
@@ -126,7 +125,7 @@ namespace Compiler
 
                 try
                 {
-                    vm.ExecuteFunction(artifact.EntryFunction);
+                    VirtualMachine.ExecuteFunction(artifact, artifact.EntryFunction);
                 }
                 catch 
                 {
