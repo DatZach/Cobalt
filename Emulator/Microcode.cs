@@ -50,57 +50,27 @@ namespace Emulator
                     }
 
                     // OPCODE DECLARATION
-                    var operandType = Convert.ToInt32(parts[0], 2) & 0x03;
-                    var opcodeIndex = Convert.ToInt32(parts[1], 2) & 0x1F;
-                    var opcodeName = parts[2].ToUpperInvariant();
-                    var operandOrder = false;
-                    var operand1 = OperandType.None;
-                    var operand2 = OperandType.None;
-                    var isFlagWildcard = false;
-                    var hasZF = false;
-                    var hasCF = false;
-                    var hasSF = false;
+                    var opcodeIndex = Convert.ToInt32(parts[0], 2) & 0x1F;
+                    var opcodeName = parts[1].ToUpperInvariant();
+                    var operandCount = parts.Length - 2;
+                    var operands = new List<OperandType>();
 
-                    opcodeIndex |= operandType << 4;
-                    //opcode |= opcodeIndex << 10;
-
-                    if (operandType is 0b10 or 0b11) // 1 Operand
+                    for (int j = 0; j < operandCount; ++j)
                     {
-                        operand1 = ParseOperand(parts[3], i);
-                        hasZF = parts.Contains("+ZF");
-                        hasCF = parts.Contains("+CF");
-                        hasSF = parts.Contains("+SF");
-                        isFlagWildcard = parts[4] == "*";
+                        var operand = ParseOperand(parts[j + 2], i);
+                        operands.Add(operand);
                     }
-                    else if (operandType == 0b01) // 2 Operand
-                    {
-                        int k = 3;
-                        if (parts[3] == "BA")
-                        {
-                            operandOrder = true;
-                            ++k;
-                        }
-                        else if (parts[3] == "AB")
-                            ++k;
-
-                        operand1 = ParseOperand(parts[k++], i);
-                        operand2 = ParseOperand(parts[k++], i);
-                    }
-                    else if (operandType != 0)
-                        throw new AssemblyException(i, $"Illegal operand count {operandType}");
+                    
+                    // TODO Validate that we don't have duplicate or conflicting operands
+                    //if (operand1 != operand2)
+                    //    throw new AssemblyException(i, $"Illegal operand combination: {operand1}, {operand2}, {operand3}");
 
                     current = new Procedure
                     {
                         DeclarationLine = i,
                         Name = opcodeName,
                         Index = opcodeIndex,
-                        OperandOrder = operandOrder,
-                        Operand1 = operand1,
-                        Operand2 = operand2,
-                        IsFlagWildcard = isFlagWildcard,
-                        ZF = hasZF,
-                        CF = hasCF,
-                        SF = hasSF
+                        Operands = operands
                     };
                     
                     procedures.Add(current);
@@ -188,6 +158,7 @@ namespace Emulator
                                 {
                                     "RSO1" => "aRSO1",
                                     "RSO2" => "aRSO2",
+                                    "RSO3" => "aRSO3",
                                     "TBO" => "aTBO",
                                     "TCO" => "aTCO",
                                     _ => subPart
@@ -202,9 +173,11 @@ namespace Emulator
                                     "0" => ControlWord.None,
                                     "1" => ControlWord.Const1,
                                     "2" => ControlWord.Const2,
+                                    "3" => ControlWord.Const3,
                                     "4" => ControlWord.Const4,
                                     "RSO1" => IsAluOp(parts, p + 1) ? ControlWord.aRSO1 : ControlWord.bRSO1,
                                     "RSO2" => IsAluOp(parts, p + 1) ? ControlWord.aRSO2 : ControlWord.bRSO2,
+                                    "RSO3" => IsAluOp(parts, p + 1) ? ControlWord.aRSO3 : throw new AssemblyException(i, "RSO3 is LHS-only"),
                                     "TBO" => IsAluOp(parts, p + 1) ? ControlWord.aTBO : ControlWord.bTBO,
                                     "TCO" => IsAluOp(parts, p + 1) ? ControlWord.aTCO : ControlWord.bTCO,
                                     _ => Enum.Parse<ControlWord>(subPart)
@@ -240,114 +213,63 @@ namespace Emulator
             var opcodesMetadata = new Dictionary<string, MicrocodeRom.Opcode>();
             for (var i = 0; i < procedures.Count; ++i)
             {
-                var procedure = procedures[i];
+                var rootProcedure = procedures[i];
+                
+                int operandCount = rootProcedure.Operands.Count;
+                var operandKey = ResolveOperandKey(rootProcedure.Operands);
+                var operandIndices = OperandTable.GetValueOrDefault(operandKey);
+                var jCount = operandIndices?.Length ?? 1;
 
-                if (procedure.Operand1 == OperandType.Imm)
+                for (int j = 0; j < jCount; ++j)
                 {
-                    procedures.Add(procedure with { Operand1 = OperandType.Imm8, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ1, ControlWord.BYTE), (ControlWord.IPCSIZ1, ControlWord.IPC1)) });
-                    procedures.Add(procedure with { Operand1 = OperandType.Imm16, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ1, ControlWord.WORD), (ControlWord.IPCSIZ1, ControlWord.IPC2)) });
-                    continue;
-                }
-                else if (procedure.Operand1 == OperandType.DerefSizeSegRegPlusSImm)
-                {
-                    procedures.Add(procedure with { Operand1 = OperandType.DerefByteSegRegPlusSImm, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ1, ControlWord.BYTE), (ControlWord.IPCSIZ1, ControlWord.IPC1)) });
-                    procedures.Add(procedure with { Operand1 = OperandType.DerefWordSegRegPlusSImm, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ1, ControlWord.WORD), (ControlWord.IPCSIZ1, ControlWord.IPC2)) });
-                    continue;
-                }
-                else if (procedure.Operand1 == OperandType.DerefSizeSegReg)
-                {
-                    procedures.Add(procedure with { Operand1 = OperandType.DerefByteSegReg, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ1, ControlWord.BYTE), (ControlWord.IPCSIZ1, ControlWord.IPC1)) });
-                    procedures.Add(procedure with { Operand1 = OperandType.DerefWordSegReg, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ1, ControlWord.WORD), (ControlWord.IPCSIZ1, ControlWord.IPC2)) });
-                    continue;
-                }
-                else if (procedure.Operand2 == OperandType.Imm)
-                {
-                    procedures.Add(procedure with { Operand2 = OperandType.Imm8, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ2, ControlWord.BYTE), (ControlWord.IPCSIZ2, ControlWord.IPC1)) });
-                    procedures.Add(procedure with { Operand2 = OperandType.Imm16, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ2, ControlWord.WORD), (ControlWord.IPCSIZ2, ControlWord.IPC2)) });
-                    continue;
-                }
-                else if (procedure.Operand2 == OperandType.DerefSizeSegRegPlusSImm)
-                {
-                    procedures.Add(procedure with { Operand2 = OperandType.DerefByteSegRegPlusSImm, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ2, ControlWord.BYTE), (ControlWord.IPCSIZ2, ControlWord.IPC1)) });
-                    procedures.Add(procedure with { Operand2 = OperandType.DerefWordSegRegPlusSImm, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ2, ControlWord.WORD), (ControlWord.IPCSIZ2, ControlWord.IPC2)) });
-                    continue;
-                }
-                else if (procedure.Operand2 == OperandType.DerefSizeSegReg)
-                {
-                    procedures.Add(procedure with { Operand2 = OperandType.DerefByteSegReg, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ2, ControlWord.BYTE), (ControlWord.IPCSIZ2, ControlWord.IPC1)) });
-                    procedures.Add(procedure with { Operand2 = OperandType.DerefWordSegReg, Code = ConcretizeMacroCode(procedure, (ControlWord.SIZ2, ControlWord.WORD), (ControlWord.IPCSIZ2, ControlWord.IPC2)) });
-                    continue;
-                }
+                    var operandIndex = operandIndices?[j];
 
-                // TODO Validate that SIZ* macro controlwords are not present after processing
-
-                var addr = 0;
-                addr |= procedure.Index << 10;
-
-                if (procedure.Operand1 != OperandType.None && procedure.Operand2 == OperandType.None)
-                {
-                    addr |= ((int)procedure.Operand1 & 0x07) << 7;
-                    addr |= procedure.ZF ? 0x0040 : 0;
-                    addr |= procedure.CF ? 0x0020 : 0;
-                    addr |= procedure.SF ? 0x0010 : 0;
-                }
-                else if (procedure.Operand1 != OperandType.None && procedure.Operand2 != OperandType.None)
-                {
-                    addr |= ((int)procedure.Operand1 & 0x07) << 7;
-                    addr |= ((int)procedure.Operand2 & 0x07) << 4;
-                }
-
-                if (procedure.IsFlagWildcard)
-                {
-                    for (int j = 0; j < 8; ++j)
+                    var size = ResolveEncodedInstructionSizeInBytes(rootProcedure.Operands, operandIndex);
+                    var macro = new List<(ControlWord mask, ControlWord value)>
                     {
-                        addr &= 0xFF80;
-                        var wcAddr = addr | (j << 4);
-                        if (opcodes.TryGetValue(wcAddr, out var existing) && !existing.IsFlagWildcard)
-                            throw new AssemblyException(i, $"Opcode '{procedure.Name}' is already declared without wildcard");
-
-                        opcodes[wcAddr] = procedure;
-                    }
-                }
-                else
-                {
-                    if (opcodes.TryGetValue(addr, out var existing) && !existing.IsFlagWildcard)
-                        throw new AssemblyException(i, $"Opcode '{procedure.Name} {procedure.Operand1} {procedure.Operand2}' is already declared without wildcard");
-
-                    opcodes[addr] = procedure;
-                }
-
-                if (!opcodesMetadata.TryGetValue(procedure.Name, out var opcodeMetadata))
-                {
-                    opcodeMetadata = new MicrocodeRom.Opcode
-                    {
-                        Name = procedure.Name,
-                        Index = procedure.Index,
-                        OperandCount = procedure.Operand2 switch // Extremely normal expression, don't worry about it
-                        {
-                            OperandType.None => procedure.Operand1 switch
-                            {
-                                OperandType.None => 0,
-                                _ => 1
-                            },
-                            _ => 2
-                        },
-                        OperandCombinations = new List<byte>()
+                        (ControlWord.IPCIW, (ControlWord)((int)ControlWord.IPC1 + size - 1))
                     };
-                    opcodesMetadata.Add(procedure.Name, opcodeMetadata);
-                }
 
-                opcodeMetadata.OperandCombinations.Add((byte)(
-                      (procedure.OperandOrder ? 0x80 : 0)
-                    | (((int)procedure.Operand1 & 0x07) << 4)
-                    |  ((int)procedure.Operand2 & 0x07)
-                ));
+                    if (OperandMacros.TryGetValue(operandKey, out var operandMacro))
+                        macro.AddRange(operandMacro);
+
+                    var code = ConcretizeMacroCode(rootProcedure, macro);
+                    var procedure = rootProcedure with { Code = code };
+
+                    int addr = 0;
+                    if (operandCount == 0)
+                    {
+                        addr |= (procedure.Index & 0x07) << 4;
+                        addr |= 0x7F80;
+                    }
+                    else
+                    {
+                        addr |= (procedure.Index & 0x1F) << 10;
+                        addr |= operandIndex!.Value << 4;
+                    }
+
+                    if (!opcodes.TryAdd(addr, procedure))
+                        throw new AssemblyException(procedure.DeclarationLine, $"Opcode '{procedure.Name} {string.Join(" ", procedure.Operands)}' is already declared");
+
+                    if (!opcodesMetadata.TryGetValue(procedure.Name, out var opcodeMetadata))
+                    {
+                        opcodeMetadata = new MicrocodeRom.Opcode
+                        {
+                            Name = procedure.Name,
+                            Index = procedure.Index,
+                            OperandCount =  operandCount,
+                            OperandCombinations = new List<IReadOnlyList<OperandType>>()
+                        };
+                        opcodesMetadata.Add(procedure.Name, opcodeMetadata);
+                    }
+
+                    opcodeMetadata.OperandCombinations.Add(procedure.Operands);
+                }
             }
 
-
             // SERIALIZE OPCODES & MICROCODE
-            var microcode = new ControlWord[MicrocodeRom.MaxControlWordCount];
-            for (int addr = 0x0000; addr <= 0xFFF0; addr += 0x10)
+            var microcode = new ControlWord[MicrocodeRom.RomSize];
+            for (int addr = 0x0000; addr <= 0x7FF8; addr += 0x10)
             {
                 if (!opcodes.TryGetValue(addr, out var proc))
                     proc = macros["ILLEGAL"] ?? throw new AssemblyException(-1, "Missing 'ILLEGAL' macro");
@@ -371,22 +293,169 @@ namespace Emulator
             };
         }
 
+        public static int ResolveEncodedInstructionSizeInBytes(IReadOnlyList<OperandType> operands, int? operandIndex)
+        {
+            if (operandIndex == null || operands.Count == 0)
+                return 1;
+
+            // TIIFFF
+            var value = operandIndex.Value;
+            var format = OperandFormats[value & 0x07];
+            var hasFlag = (value & 0b100000) == 0;
+
+            var regBits = 0;
+            var immABits = 0;
+            var immBBits = 0;
+
+            foreach (var operand in operands)
+            {
+                if (IsRegRefOperand(operand))
+                    regBits += 4;
+                if (immABits == 0 && IsImmRefOperand(operand))
+                    immABits += format.LengthA;
+                else if (immBBits == 0 && IsImmRefOperand(operand))
+                    immBBits += format.LengthB;
+            }
+
+            if (!hasFlag && regBits > 0)
+                regBits -= 4;
+
+            var bits = 16 + regBits + immABits + immBBits;
+            return (bits + 7) / 8;
+        }
+
+        private static bool IsRegRefOperand(OperandType operandType)
+        {
+            return operandType
+                is OperandType.Reg
+                or OperandType.DerefSizePgRegPlusSImm
+                or OperandType.DerefSizePgReg
+                or OperandType.DerefSizePgUImm;
+        }
+
+        private static bool IsImmRefOperand(OperandType operandType)
+        {
+            return operandType
+                is OperandType.Imm
+                or OperandType.DerefSizePgRegPlusSImm
+                or OperandType.DerefSizePgUImm;
+        }
+
+        public static string ResolveOperandKey(IReadOnlyList<OperandType> operands)
+        {
+            return string.Join(' ', operands.Select(x => x switch
+            {
+                OperandType.Reg => "REG",
+                OperandType.Imm => "IMM",
+                OperandType.DerefSizePgRegPlusSImm => "SZ[PG:REG+sIMM]",
+                OperandType.DerefSizePgReg => "SZ[PG:REG]",
+                OperandType.DerefSizePgUImm => "SZ[PG:uIMM]",
+                _ => throw new ArgumentOutOfRangeException(nameof(x), x, null)
+            }));
+        }
+
+        public static Dictionary<string, int[]> OperandTable = new()
+        {
+            ["REG"] = new[] { 0b100000, 0b000111 },
+            ["SZ[PG:REG+sIMM]"] = new[] { 0b101000, 0b100001, 0b000010, 0b000011 },
+            ["SZ[PG:REG]"] = new[] { 0b110000, 0b010111 },
+            ["SZ[PG:uIMM]"] = new[] { 0b111000, 0b101001, 0b001010, 0b001011 },
+            ["IMM"] = new[] { 0b000000, 0b000001, 0b001111 },
+
+            ["REG REG"] = new[] { 0b001000 },
+            ["REG IMM"] = new[] { 0b100000, 0b100001, 0b000010, 0b000011 },
+            ["REG SZ[PG:REG+sIMM]"] = new[] { 0b001011, 0b000100, 0b100111 },
+            ["REG SZ[PG:REG]"] = new[] { 0b011000 },
+            ["REG SZ[PG:uIMM]"] = new[] { 0b001100, 0b110101, 0b101111 },
+
+            ["IMM IMM"] = new[] { 0b000001, 0b011111 },
+
+            ["SZ[PG:REG+sIMM] REG"] = new[] { 0b000101 },
+            ["SZ[PG:REG+sIMM] IMM"] = new[] { 0b101001, 0b011011, 0b111100, 0b001101, 0b000110, 0b000111 },
+            ["SZ[PG:REG+sIMM] SZ[PG:REG+sIMM]"] = new[] { 0b100011, 0b110100, 0b010101, 0b100110, 0b001110, 0b111111 },
+            ["SZ[PG:REG+sIMM] SZ[PG:REG]"] = new[] { 0b010001, 0b101011, 0b010110 },
+            ["SZ[PG:REG+sIMM] SZ[PG:uIMM]"] = new[] { 0b110010, 0b010011, 0b101100, 0b011101, 0b011110 },
+
+            ["SZ[PG:REG] REG"] = new[] { 0b010000 },
+            ["SZ[PG:REG] IMM"] = new[] { 0b101000, 0b110001, 0b001010, 0b001111 },
+            ["SZ[PG:REG] SZ[PG:REG+sIMM]"] = new[] { 0b011001, 0b101010, 0b100101 },
+            ["SZ[PG:REG] SZ[PG:REG]"] = new[] { 0b000000 },
+            ["SZ[PG:REG] SZ[PG:uIMM]"] = new[] { 0b001001, 0b101101 },
+
+            ["SZ[PG:uIMM] REG"] = new[] { 0b100010, 0b110011, 0b010100 },
+            ["SZ[PG:uIMM] IMM"] = new[] { 0b110000, 0b111001, 0b010010, 0b111011, 0b110111, 0b010111 },
+            ["SZ[PG:uIMM] SZ[PG:REG+sIMM]"] = new[] { 0b011100, 0b111101 },
+            ["SZ[PG:uIMM] SZ[PG:REG]"] = new[] { 0b111010 },
+            ["SZ[PG:uIMM] SZ[PG:uIMM]"] = new[] { 0b011010, 0b100100 },
+
+            ["REG REG REG"] = new[] { 0b000010, 0b100110 },
+            ["REG REG IMM"] = new[] { 0b010011, 0b000100 },
+            ["REG REG SZ[PG:REG+sIMM]"] = new[] { 0b001000, 0b000011, 0b100100 },
+            ["REG REG SZ[PG:REG]"] = new[] { 0b001011, 0b101101, 0b101110 },
+            ["REG REG SZ[PG:uIMM]"] = new[] { 0b000001, 0b011101 },
+
+            ["IMM IMM REG"] = new[] { 0b100000, 0b100001, 0b000111 },
+            ["IMM IMM SZ[PG:REG]"] = new[] { 0b101000, 0b101001 },
+
+            ["SZ[PG:REG+sIMM] SZ[PG:REG+sIMM] REG"] = new[] { 0b101100, 0b111101 },
+            ["SZ[PG:REG+sIMM] SZ[PG:REG+sIMM] IMM"] = new[] { 0b011011, 0b011100 },
+            ["SZ[PG:REG+sIMM] SZ[PG:REG+sIMM] SZ[PG:REG]"] = new[] { 0b101010, 0b110101 },
+            ["SZ[PG:REG+sIMM] SZ[PG:REG+sIMM] SZ[PG:uIMM]"] = new[] { 0b100101 },
+
+            ["SZ[PG:REG] SZ[PG:REG] REG"] = new[] { 0b001010 },
+            ["SZ[PG:REG] SZ[PG:REG] IMM"] = new[] { 0b100010, 0b001100 },
+            ["SZ[PG:REG] SZ[PG:REG] SZ[PG:REG+sIMM]"] = new[] { 0b100011, 0b110100, 0b010100 },
+            ["SZ[PG:REG] SZ[PG:REG] SZ[PG:REG]"] = new[] { 0b010010 },
+            ["SZ[PG:REG] SZ[PG:REG] SZ[PG:uIMM]"] = new[] { 0b101011, 0b111100 },
+
+            ["SZ[PG:uIMM] SZ[PG:uIMM] REG"] = new[] { 0b001001, 0b000101 },
+            ["SZ[PG:uIMM] SZ[PG:uIMM] IMM"] = new[] { 0b001101 },
+        };
+
+        public static Dictionary<string, (ControlWord mask, ControlWord value)[]> OperandMacros = new()
+        {
+            ["REG IMM"] = new[] { (ControlWord.ISO2, ControlWord.ISO1) },
+            ["REG SZ[PG:REG+sIMM]"] = new[] { (ControlWord.ISO2, ControlWord.ISO1) },
+            ["REG SZ[PG:uIMM]"] = new[] { (ControlWord.ISO2, ControlWord.ISO1) },
+            
+            ["SZ[PG:REG] IMM"] = new[] { (ControlWord.ISO2, ControlWord.ISO1) },
+            ["SZ[PG:REG] SZ[PG:REG+sIMM]"] = new[] { (ControlWord.ISO2, ControlWord.ISO1) },
+            ["SZ[PG:REG] SZ[PG:uIMM]"] = new[] { (ControlWord.ISO2, ControlWord.ISO1) },
+            
+            ["REG REG IMM"] = new[] { (ControlWord.ISO3, ControlWord.ISO1) },
+            ["REG REG SZ[PG:REG+sIMM]"] = new[] { (ControlWord.ISO3, ControlWord.ISO1) },
+            ["REG REG SZ[PG:uIMM]"] = new[] { (ControlWord.ISO3, ControlWord.ISO1) },
+
+            ["SZ[PG:REG] SZ[PG:REG] IMM"] = new[] { (ControlWord.ISO3, ControlWord.ISO1) },
+            ["SZ[PG:REG] SZ[PG:REG] SZ[PG:REG+sIMM]"] = new[] { (ControlWord.ISO3, ControlWord.ISO1) },
+            ["SZ[PG:REG] SZ[PG:REG] SZ[PG:uIMM]"] = new[] { (ControlWord.ISO3, ControlWord.ISO1) },
+
+            ["SZ[PG:uIMM] SZ[PG:uIMM] IMM"] = new[] { (ControlWord.ISO2, ControlWord.ISO1), (ControlWord.ISO3, ControlWord.ISO2) },
+        };
+
+        public static readonly IReadOnlyList<OperandFormat> OperandFormats = new[]
+        {
+            new OperandFormat(16, 8, 24, 8),
+            new OperandFormat(16, 16, 32, 16),
+            new OperandFormat(20, 16, 36, 12),
+            new OperandFormat(24, 8, 32, 16),
+            new OperandFormat(24, 16, 40, 8),
+            new OperandFormat(24, 8, 32, 8),
+            new OperandFormat(24, 12, 36, 12),
+            new OperandFormat(20, 4, 24, 8),
+        };
+
+        public sealed record OperandFormat(int OffsetA, int LengthA, int OffsetB, int LengthB);
+
         private static OperandType ParseOperand(string value, int line)
         {
             return value switch
             {
                 "REG" => OperandType.Reg,
-                "IMM8" => OperandType.Imm8,
-                "IMM16" => OperandType.Imm16,
-                "BYTE[SEG:REG+sIMM]" => OperandType.DerefByteSegRegPlusSImm,
-                "WORD[SEG:REG+sIMM]" => OperandType.DerefWordSegRegPlusSImm,
-                "BYTE[SEG:REG]" => OperandType.DerefByteSegReg,
-                "WORD[SEG:REG]" => OperandType.DerefWordSegReg,
-                "[SEG:uIMM16]" => OperandType.DerefSegUImm16,
-
                 "IMM" => OperandType.Imm,
-                "SIZE[SEG:REG+sIMM]" => OperandType.DerefSizeSegRegPlusSImm,
-                "SIZE[SEG:REG]" => OperandType.DerefSizeSegReg,
+                "SZ[PG:REG+sIMM]" => OperandType.DerefSizePgRegPlusSImm,
+                "SZ[PG:REG]" => OperandType.DerefSizePgReg,
+                "SZ[PG:uIMM]" => OperandType.DerefSizePgUImm,
                 
                 _ => throw new AssemblyException(line, $"Illegal operand: {value}")
             };
@@ -399,7 +468,7 @@ namespace Emulator
 
         private static ControlWord[] ConcretizeMacroCode(
             Procedure procedure,
-            params (ControlWord mask, ControlWord value)[] kvps
+            IReadOnlyList<(ControlWord mask, ControlWord value)> kvps
         )
         {
             var code = new ControlWord[procedure.CodeLength];
@@ -408,7 +477,7 @@ namespace Emulator
             for (int i = 0; i < code.Length; ++i)
             {
                 var cword = code[i];
-                for (var j = 0; j < kvps.Length; ++j)
+                for (var j = 0; j < kvps.Count; ++j)
                 {
                     var kvp = kvps[j];
                     if ((cword & kvp.mask) == kvp.mask)
@@ -434,19 +503,7 @@ namespace Emulator
 
             public int Index { get; init; }
 
-            public bool OperandOrder { get; init; } // AB = false; BA = true
-
-            public OperandType Operand1 { get; init; }
-
-            public OperandType Operand2 { get; init;  }
-
-            public bool IsFlagWildcard { get; init; }
-
-            public bool ZF { get; init; }
-
-            public bool CF { get; init; }
-
-            public bool SF { get; init; }
+            public IReadOnlyList<OperandType> Operands { get; init; }
 
             public ControlWord[] Code { get; init; }
 
@@ -468,26 +525,26 @@ namespace Emulator
 
     public enum OperandType
     {
-        Reg,
-        Imm8,
-        Imm16,
-        DerefByteSegRegPlusSImm,
-        DerefWordSegRegPlusSImm,
-        DerefByteSegReg,
-        DerefWordSegReg,
-        DerefSegUImm16,
-
         None,
+        Reg,
         Imm,
-        DerefSizeSegRegPlusSImm,
-        DerefSizeSegReg
+        DerefSizePgRegPlusSImm,
+        DerefSizePgReg,
+        DerefSizePgUImm,
+
+        DerefBytePgRegPlusSImm,
+        DerefWordPgRegPlusSImm,
+        DerefBytePgReg,
+        DerefWordPgReg,
+        DerefBytePgUImm,
+        DerefWordPgUImm,
     }
 
     public sealed class MicrocodeRom
     {
         public const int Magic = 0x52434D43;
         public const int CurrentFileVersion = 1;
-        public const int MaxControlWordCount = 0xFFFF; // 16 microcode instructions per opcode
+        public const int RomSize = 0x7FFF; // 15-bit address line
         public const int BytesPerControlWord = 4;
 
         public int FileVersion { get; init; }
@@ -513,15 +570,15 @@ namespace Emulator
             writer.Write((int)rom.RevisionTs.ToCobaltTime());
             writer.Write((short)rom.OpcodeMetadata.Count);
             writer.Write((byte)BytesPerControlWord);
-            writer.Write((int)MaxControlWordCount);
+            writer.Write((int)RomSize);
             writer.BaseStream.Position += 14;
 
-            var result = new byte[MaxControlWordCount * BytesPerControlWord];
+            var result = new byte[RomSize * BytesPerControlWord];
             for (int i = 0; i < rom.Microcode.Length; ++i)
             {
                 var microcode = (int)rom.Microcode[i];
                 var romAddr = i * BytesPerControlWord;
-                for (int j = BytesPerControlWord - 1; j >= 0; --j)
+                for (int j = 0; j < BytesPerControlWord; ++j)
                 {
                     result[romAddr + j] = (byte)(microcode & 0xFF);
                     microcode >>= 8;
@@ -537,7 +594,16 @@ namespace Emulator
                 writer.Write((byte)opcodeMetadata.OperandCount);
                 writer.Write((byte)opcodeMetadata.OperandCombinations.Count);
                 foreach (var operandCombination in opcodeMetadata.OperandCombinations)
-                    writer.Write((byte)operandCombination);
+                {
+                    ushort combination = 0;
+                    foreach (var operand in operandCombination)
+                    {
+                        combination |= (ushort)((int)operand & 0x07);
+                        combination <<= 3;
+                    }
+                    
+                    writer.Write(combination);
+                }
             }
 
             return stream.ToArray();
@@ -567,7 +633,7 @@ namespace Emulator
                 i += reader.Read(microcodeBytes, i, microcodeBytes.Length - i);
 
             var microcode = new ControlWord[bytesPerBank];
-            for (i = 0; i < MaxControlWordCount; ++i)
+            for (i = 0; i < RomSize; ++i)
             {
                 int cword = 0;
                 var romAddr = i * BytesPerControlWord;
@@ -587,9 +653,21 @@ namespace Emulator
                 var opcodeIndex = reader.ReadByte();
                 var operandCount = reader.ReadByte();
                 var combinationCount = reader.ReadByte();
-                var operandCombinations = new List<byte>();
+                var operandCombinations = new List<IReadOnlyList<OperandType>>();
                 for (int j = 0; j < combinationCount; ++j)
-                    operandCombinations[j] = reader.ReadByte();
+                {
+                    var value = reader.ReadUInt16();
+                    var operands = new List<OperandType>();
+                    while (value != 0)
+                    {
+                        var operand = (OperandType)(value & 0x07);
+                        value >>= 3;
+
+                        operands.Add(operand);
+                    }
+
+                    operandCombinations.Add(operands);
+                }
 
                 opcodeMetadata[opcodeName] = new Opcode
                 {
@@ -618,7 +696,7 @@ namespace Emulator
             
             public int OperandCount { get; init; }
 
-            public List<byte> OperandCombinations { get; init; }
+            public List<IReadOnlyList<OperandType>> OperandCombinations { get; init; }
         }
     }
 
@@ -629,43 +707,43 @@ namespace Emulator
 
         IPC1        = 0b00000000_00000000_00000000_00000001,
         IPC2        = 0b00000000_00000000_00000000_00000010,
-        IPC4        = 0b00000000_00000000_00000000_00000011,
-        IPCORW1     = 0b00000000_00000000_00000000_00000100,
-        IPCORW2     = 0b00000000_00000000_00000000_00000101,
-        IPC_XX_1    = 0b00000000_00000000_00000000_00000110,
+        IPC3        = 0b00000000_00000000_00000000_00000011,
+        IPC4        = 0b00000000_00000000_00000000_00000100,
+        IPC5        = 0b00000000_00000000_00000000_00000101,
+        IPC6        = 0b00000000_00000000_00000000_00000110,
         JMP         = 0b00000000_00000000_00000000_00000111,
         MASK_IPC    = 0b00000000_00000000_00000000_00000111,
 
         II          = 0b00000000_00000000_00000000_00001000,
-        OI          = 0b00000000_00000000_00000000_00010000,
-        FI          = 0b00000000_00000000_00000000_00011000,
+        FI          = 0b00000000_00000000_00000000_00010000,
+        FFI         = 0b00000000_00000000_00000000_00011000,
         MASK_IR     = 0b00000000_00000000_00000000_00011000,
         
         aRSO1       = 0b00000000_00000000_00000000_00100000,
         aRSO2       = 0b00000000_00000000_00000000_01000000,
-        TAO         = 0b00000000_00000000_00000000_01100000,
-        aTBO        = 0b00000000_00000000_00000000_10000000,
-        aTCO        = 0b00000000_00000000_00000000_10100000,
-        SPO         = 0b00000000_00000000_00000000_11000000,
-        INTENLATCH  = 0b00000000_00000000_00000000_11100000,
+        aRSO3       = 0b00000000_00000000_00000000_01100000,
+        TAO         = 0b00000000_00000000_00000000_10000000,
+        aTBO        = 0b00000000_00000000_00000000_10100000,
+        aTCO        = 0b00000000_00000000_00000000_11000000,
+        SPO         = 0b00000000_00000000_00000000_11100000,
         MASK_A      = 0b00000000_00000000_00000000_11100000,
 
-        bRSO2       = 0b00000000_00000000_00000001_00000000,
-        bRSO1       = 0b00000000_00000000_00000010_00000000,
+        bRSO1       = 0b00000000_00000000_00000001_00000000,
+        bRSO2       = 0b00000000_00000000_00000010_00000000,
         bTBO        = 0b00000000_00000000_00000011_00000000,
         bTCO        = 0b00000000_00000000_00000100_00000000,
         FO          = 0b00000000_00000000_00000101_00000000,
-        Const2      = 0b00000000_00000000_00000110_00000000,
-        Const4      = 0b00000000_00000000_00000111_00000000,
+        ISO1        = 0b00000000_00000000_00000110_00000000,
+        ISO2        = 0b00000000_00000000_00000111_00000000,
         MASK_B      = 0b00000000_00000000_00000111_00000000,
         
         RSI1        = 0b00000000_00000000_00001000_00000000,
         RSI2        = 0b00000000_00000000_00010000_00000000,
-        TAI         = 0b00000000_00000000_00011000_00000000,
-        TBI         = 0b00000000_00000000_00100000_00000000,
-        TCI         = 0b00000000_00000000_00101000_00000000,
-        SPI         = 0b00000000_00000000_00110000_00000000,
-        RI_XX_2     = 0b00000000_00000000_00111000_00000000,
+        RSI3        = 0b00000000_00000000_00011000_00000000,
+        TAI         = 0b00000000_00000000_00100000_00000000,
+        TBI         = 0b00000000_00000000_00101000_00000000,
+        TCI         = 0b00000000_00000000_00110000_00000000,
+        SPI         = 0b00000000_00000000_00111000_00000000,
         MASK_RI     = 0b00000000_00000000_00111000_00000000,
         
         R           = 0b00000000_00000000_01000000_00000000,
@@ -673,8 +751,8 @@ namespace Emulator
 
         BYTE        = 0b00000000_00000000_00000000_00000000,
         WORD        = 0b00000000_00000001_00000000_00000000,
-        ORW1        = 0b00000000_00000010_00000000_00000000,
-        ORW2        = 0b00000000_00000011_00000000_00000000,
+        SIZE        = 0b00000000_00000010_00000000_00000000,
+        IWORD       = 0b00000000_00000011_00000000_00000000,
         MASK_BUSW   = 0b00000000_00000011_00000000_00000000,
 
         ADD         = 0b00000000_00000100_00000000_00000000,
@@ -684,36 +762,34 @@ namespace Emulator
         AND         = 0b00000000_00010100_00000000_00000000,
         ROL         = 0b00000000_00011000_00000000_00000000,
         ROR         = 0b00000000_00011100_00000000_00000000,
-        SHL         = 0b00000000_00100000_00000000_00000000,
-        SHR         = 0b00000000_00100100_00000000_00000000,
-        ALU_XX_1    = 0b00000000_00101000_00000000_00000000,
-        ALU_XX_2    = 0b00000000_00101100_00000000_00000000,
-        ALU_XX_3    = 0b00000000_00110000_00000000_00000000,
-        ALU_XX_4    = 0b00000000_00110100_00000000_00000000,
-        ALU_XX_5    = 0b00000000_00111000_00000000_00000000,
-        ALU_XX_6    = 0b00000000_00111100_00000000_00000000,
-        MASK_ALU    = 0b00000000_00111100_00000000_00000000,
-        MASK_OPR    = 0b00000000_00111100_00000000_00000000,
+        MASK_ALU    = 0b00000000_00011100_00000000_00000000,
+        MASK_OPR    = 0b00000000_00011100_00000000_00000000,
         
         DATA        = 0b00000000_00000000_00000000_00000000,
-        ADDR        = 0b00000000_01000000_00000000_00000000,
+        ADDR        = 0b00000000_00100000_00000000_00000000,
 
-        CS          = 0b00000000_10000000_00000000_00000000,
-        SS          = 0b00000001_00000000_00000000_00000000,
-        SEG1        = 0b00000001_10000000_00000000_00000000,
-        SEG2        = 0b00000010_00000000_00000000_00000000,
-        SEG_XX_1    = 0b00000010_10000000_00000000_00000000,
-        INTLATCH    = 0b00000011_00000000_00000000_00000000,
-        LI16        = 0b00000011_10000000_00000000_00000000,
-        MASK_SEG    = 0b00000011_10000000_00000000_00000000,
+        CG          = 0b00000000_01000000_00000000_00000000,
+        SG          = 0b00000000_10000000_00000000_00000000,
+        PAG1        = 0b00000000_11000000_00000000_00000000,
+        PAG2        = 0b00000001_00000000_00000000_00000000,
+        PAG3        = 0b00000001_01000000_00000000_00000000,
+        INTLATCH    = 0b00000001_10000000_00000000_00000000,
+        LI16        = 0b00000001_11000000_00000000_00000000,
+        MASK_SEG    = 0b00000001_11000000_00000000_00000000,
         
-        JNF         = 0b00000100_00000000_00000000_00000000,
-        JC          = 0b00001000_00000000_00000000_00000000,
-        LNZ         = 0b00001100_00000000_00000000_00000000,
-        MASK_CMJ    = 0b00001100_00000000_00000000_00000000,
+        JNZ         = 0b00000010_00000000_00000000_00000000,
+        JC          = 0b00000100_00000000_00000000_00000000,
+        LNZ         = 0b00000110_00000000_00000000_00000000,
+        MASK_CMJ    = 0b00000110_00000000_00000000_00000000,
 
-        Const1      = 0b00010000_00000000_00000000_00000000,
-        TGC         = 0b00100000_00000000_00000000_00000000,
+        Const1      = 0b00001000_00000000_00000000_00000000,
+        Const2      = 0b00010000_00000000_00000000_00000000,
+        Const3      = 0b00011000_00000000_00000000_00000000,
+        Const4      = 0b00100000_00000000_00000000_00000000,
+        CGI         = 0b00101000_00000000_00000000_00000000,
+        TGC         = 0b00110000_00000000_00000000_00000000,
+        PRVCHK      = 0b00111000_00000000_00000000_00000000,
+        MASK_CONST  = 0b00111000_00000000_00000000_00000000,
 
         IPO         = 0b01000000_00000000_00000000_00000000,
         HLT         = 0b10000000_00000000_00000000_00000000,
@@ -721,10 +797,33 @@ namespace Emulator
         MASK_IP     = 0b11000000_00000000_00000000_00000000,
 
         // NOTE Not real control words
-        SIZ1        = 0b00000001_00000000_00000000_00000000_00000000,
-        SIZ2        = 0b00000010_00000000_00000000_00000000_00000000,
-        IPCSIZ1     = 0b00000100_00000000_00000000_00000000_00000000,
-        IPCSIZ2     = 0b00001000_00000000_00000000_00000000_00000000,
+        ISO3        = 0b00000001_00000000_00000000_00000000_00000000,
+        XX_1        = 0b00000010_00000000_00000000_00000000_00000000,
+        XX_2        = 0b00000100_00000000_00000000_00000000_00000000,
+        IPCIW       = 0b00001000_00000000_00000000_00000000_00000000
+    }
+
+    public enum Conditional : byte
+    {
+        Operandless = 0b0000,
+        None        = 0b0001,
+        EQ          = 0b0010,
+        NEQ         = 0b0011,
+        GTu         = 0b0100,
+        GTEu        = 0b0101,
+        LTu         = 0b0110,
+        LTEu        = 0b0111,
+        GTs         = 0b1000,
+        GTEs        = 0b1001,
+        LTs         = 0b1010,
+        LTEs        = 0b1011,
+        SF          = 0b1100,
+        SX          = 0b1101,
+        XX_0        = 0b1110,
+        XX_1        = 0b1111,
+
+        Z = EQ,
+        NZ = NEQ
     }
 
     public static class MicrocodeUtility
@@ -741,24 +840,26 @@ namespace Emulator
                 sb.Append("W ");
             if (isRead || isWrite)
             {
-                if ((cw & ControlWord.MASK_BUSW) == ControlWord.WORD)
-                    sb.Append("WORD ");
-                else if ((cw & ControlWord.MASK_BUSW) == ControlWord.ORW1)
-                    sb.Append("ORW1 ");
-                else if ((cw & ControlWord.MASK_BUSW) == ControlWord.ORW2)
-                    sb.Append("ORW2 ");
-                else
+                if ((cw & ControlWord.MASK_BUSW) == ControlWord.BYTE)
                     sb.Append("BYTE ");
+                else if ((cw & ControlWord.MASK_BUSW) == ControlWord.WORD)
+                    sb.Append("WORD ");
+                else if ((cw & ControlWord.MASK_BUSW) == ControlWord.SIZE)
+                    sb.Append("SIZE ");
+                else if ((cw & ControlWord.MASK_BUSW) == ControlWord.IWORD)
+                    sb.Append("IWORD ");
             }
 
-            if ((cw & ControlWord.MASK_SEG) == ControlWord.CS)
-                sb.Append("CS:");
-            else if ((cw & ControlWord.MASK_SEG) == ControlWord.SS)
-                sb.Append("SS:");
-            else if ((cw & ControlWord.MASK_SEG) == ControlWord.SEG1)
-                sb.Append("SEG1:");
-            else if ((cw & ControlWord.MASK_SEG) == ControlWord.SEG2)
-                sb.Append("SEG2:");
+            if ((cw & ControlWord.MASK_SEG) == ControlWord.CG)
+                sb.Append("CG:");
+            else if ((cw & ControlWord.MASK_SEG) == ControlWord.SG)
+                sb.Append("SG:");
+            else if ((cw & ControlWord.MASK_SEG) == ControlWord.PAG1)
+                sb.Append("PAG1:");
+            else if ((cw & ControlWord.MASK_SEG) == ControlWord.PAG2)
+                sb.Append("PAG2:");
+            else if ((cw & ControlWord.MASK_SEG) == ControlWord.PAG3)
+                sb.Append("PAG3: ");
             else if ((cw & ControlWord.MASK_SEG) == ControlWord.INTLATCH)
                 sb.Append("INTLATCH ");
             else if ((cw & ControlWord.MASK_SEG) == ControlWord.LI16)
@@ -778,6 +879,8 @@ namespace Emulator
                 sb.Append("RSO1 ");
             else if ((cw & ControlWord.MASK_A) == ControlWord.aRSO2)
                 sb.Append("RSO2 ");
+            else if ((cw & ControlWord.MASK_A) == ControlWord.aRSO3)
+                sb.Append("RSO3 ");
             else if ((cw & ControlWord.MASK_A) == ControlWord.TAO)
                 sb.Append("TAO ");
             else if ((cw & ControlWord.MASK_A) == ControlWord.aTBO)
@@ -786,8 +889,6 @@ namespace Emulator
                 sb.Append("TCO ");
             else if ((cw & ControlWord.MASK_A) == ControlWord.SPO)
                 sb.Append("SPO ");
-            else if ((cw & ControlWord.MASK_A) == ControlWord.INTENLATCH)
-                sb.Append("INTENLATCH ");
 
             var isALUOperation = (cw & ControlWord.MASK_ALU) != 0 && (cw & ControlWord.MASK_CMJ) == 0;
             if (isALUOperation)
@@ -806,31 +907,29 @@ namespace Emulator
                     sb.Append("ROL ");
                 else if ((cw & ControlWord.MASK_ALU) == ControlWord.ROR)
                     sb.Append("ROR ");
-                else if ((cw & ControlWord.MASK_ALU) == ControlWord.SHL)
-                    sb.Append("SHL ");
-                else if ((cw & ControlWord.MASK_ALU) == ControlWord.SHR)
-                    sb.Append("SHR ");
             }
 
-            if ((cw & ControlWord.MASK_B) == ControlWord.bRSO2)
-                sb.Append("RSO2 ");
-            else if ((cw & ControlWord.MASK_B) == ControlWord.bRSO1)
+            if ((cw & ControlWord.MASK_B) == ControlWord.bRSO1)
                 sb.Append("RSO1 ");
+            else if ((cw & ControlWord.MASK_B) == ControlWord.bRSO2)
+                sb.Append("RSO2 ");
             else if ((cw & ControlWord.MASK_B) == ControlWord.bTBO)
                 sb.Append("TBO ");
             else if ((cw & ControlWord.MASK_B) == ControlWord.bTCO)
                 sb.Append("TCO ");
             else if ((cw & ControlWord.MASK_B) == ControlWord.FO)
                 sb.Append("FO ");
-            else if ((cw & ControlWord.MASK_B) == ControlWord.Const2)
-                sb.Append("2 ");
-            else if ((cw & ControlWord.MASK_B) == ControlWord.Const4)
-                sb.Append("4 ");
+            else if ((cw & ControlWord.MASK_B) == ControlWord.ISO1)
+                sb.Append("ISO1 ");
+            else if ((cw & ControlWord.MASK_B) == ControlWord.ISO2)
+                sb.Append("ISO2 ");
 
             if ((cw & ControlWord.MASK_RI) == ControlWord.RSI1)
                 sb.Append("RSI1 ");
             else if ((cw & ControlWord.MASK_RI) == ControlWord.RSI2)
                 sb.Append("RSI2 ");
+            else if ((cw & ControlWord.MASK_RI) == ControlWord.RSI3)
+                sb.Append("RSI3 ");
             else if ((cw & ControlWord.MASK_RI) == ControlWord.TAI)
                 sb.Append("TAI ");
             else if ((cw & ControlWord.MASK_RI) == ControlWord.TBI)
@@ -840,12 +939,24 @@ namespace Emulator
             else if ((cw & ControlWord.MASK_RI) == ControlWord.SPI)
                 sb.Append("SPI ");
 
-            if ((cw & ControlWord.Const1) == ControlWord.Const1)
+            if ((cw & ControlWord.MASK_CONST) == ControlWord.Const1)
                 sb.Append("1 ");
+            else if ((cw & ControlWord.MASK_CONST) == ControlWord.Const2)
+                sb.Append("2 ");
+            else if ((cw & ControlWord.MASK_CONST) == ControlWord.Const3)
+                sb.Append("3 ");
+            else if ((cw & ControlWord.MASK_CONST) == ControlWord.Const4)
+                sb.Append("4 ");
+            else if ((cw & ControlWord.MASK_CONST) == ControlWord.CGI)
+                sb.Append("CGI ");
+            else if ((cw & ControlWord.MASK_CONST) == ControlWord.TGC)
+                sb.Append("TGC ");
+            else if ((cw & ControlWord.MASK_CONST) == ControlWord.PRVCHK)
+                sb.Append("PRVCHK ");
 
-            if ((cw & ControlWord.MASK_CMJ) == ControlWord.JNF)
+            if ((cw & ControlWord.MASK_CMJ) == ControlWord.JNZ)
             {
-                sb.Append("JNF ");
+                sb.Append("JNZ ");
                 sb.Append((int)(cw & ControlWord.MASK_OPR) >> 18);
                 sb.Append(' ');
             }
@@ -864,24 +975,23 @@ namespace Emulator
 
             if ((cw & ControlWord.MASK_IR) == ControlWord.II)
                 sb.Append("II ");
-            else if ((cw & ControlWord.MASK_IR) == ControlWord.OI)
-                sb.Append("OI ");
             else if ((cw & ControlWord.MASK_IR) == ControlWord.FI)
                 sb.Append("FI ");
-
-            if ((cw & ControlWord.TGC) == ControlWord.TGC)
-                sb.Append("TGC ");
+            else if ((cw & ControlWord.MASK_IR) == ControlWord.FFI)
+                sb.Append("FFI ");
 
             if ((cw & ControlWord.MASK_IPC) == ControlWord.IPC1)
                 sb.Append("IPC1");
             else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPC2)
                 sb.Append("IPC2");
+            else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPC3)
+                sb.Append("IPC3");
             else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPC4)
                 sb.Append("IPC4");
-            else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPCORW1)
-                sb.Append("IPCORW1");
-            else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPCORW2)
-                sb.Append("IPCORW2");
+            else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPC5)
+                sb.Append("IPC5");
+            else if ((cw & ControlWord.MASK_IPC) == ControlWord.IPC6)
+                sb.Append("IPC6");
             else if ((cw & ControlWord.MASK_IPC) == ControlWord.JMP)
                 sb.Append("JMP");
 

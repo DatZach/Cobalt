@@ -2,6 +2,9 @@ using Emulator;
 
 namespace EmulatorTests
 {
+    // TODO Unit Tests for all Instruction Encodings
+    // TODO Unit Tests for all Conditionals
+
     [TestClass]
     public class InstructionTests
     {
@@ -9,7 +12,7 @@ namespace EmulatorTests
 
         public InstructionTests()
         {
-            microcodeRom = Microcode.AssembleRom("Microcode3.cmc");
+            microcodeRom = Microcode.AssembleRom("Microcode42.cmc");
         }
 
         [TestMethod]
@@ -33,25 +36,23 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov r0, 0xFFFF
-                mov r0, 0x12
-                mov r1, 0x1234
-                mov r2h, 0x12
-                mov r2l, 0x34
-                mov r3h, 0x56
+                mov r0h, 0x12
+                mov r0l, 0x34
+                mov r1, 0xFFFF
+                mov r1, 0x12
+                mov r2, 0x1234
                 mov sp, 0x0F
-                mov ss, 0x80
-                mov ds, 0x01
+                mov sg, 0x80
+                mov dg, 0x01
                 ",
                 new CpuState
                 {
-                    r0 = 0x0012,
-                    r1 = 0x1234,
+                    r0 = 0x1234,
+                    r1 = 0x0012,
                     r2 = 0x1234,
-                    r3 = 0x5600,
                     sp = 0x000F,
-                    ss = 0x0080,
-                    ds = 0x0001,
+                    sg = 0x0080,
+                    dg = 0x0001,
                 }
             );
         }
@@ -61,23 +62,24 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov word[ds:0x80], 0x1234
-                mov word[ds:0x90], 0x1234
+                mov word[dg:0x80], 0x1234
+                mov word[dg:0x90], 0x1234
                 mov r0, 0x70
-                mov r1, word[ds:r0+0x10]
-                mov r2, byte[ds:r0+0x11]
+                mov r1, word[dg:r0+0x10]
+                mov r2, byte[dg:r0+0x11]
                 mov r0, 0xA0
-                mov r3, word[ds:r0-0x10]
-                mov r0, byte[ds:r0-0x0F]
+                mov r3, word[dg:r0-0x10]
+                mov r4, byte[dg:r0-0x0F]
                 ",
                 new MachineState
                 {
                     CPU = new CpuState
                     {
-                        r0 = 0x0034,
+                        r0 = 0x00A0,
                         r1 = 0x1234,
                         r2 = 0x0034,
-                        r3 = 0x1234
+                        r3 = 0x1234,
+                        r4 = 0x0034
                     },
                     RAMChecks = new()
                     {
@@ -93,22 +95,22 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov word[ds:0x80], 0x1234
-                mov r0, 0x80
-                mov r1, word[ds:r0]
-                mov r2, byte[ds:r0]
-                mov r3h, byte[ds:r0]
-                mov r0, 0x81
-                mov r3l, byte[ds:r0]
+                mov word[dg:0x80], 0x1234
+                mov r4, 0x80
+                mov r1, word[dg:r4]
+                mov r2, byte[dg:r4]
+                mov r0h, byte[dg:r4]
+                mov r4, 0x81
+                mov r0l, byte[dg:r4]
                 ",
                 new MachineState
                 {
                     CPU = new CpuState
                     {
-                        r0 = 0x0081,
+                        r0 = 0x1234,
                         r1 = 0x1234,
                         r2 = 0x0012,
-                        r3 = 0x1234
+                        r4 = 0x0081
                     },
                     RAMChecks = new()
                     {
@@ -123,19 +125,19 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov word[ds:0x80], 0x1234
-                mov r0, word[ds:0x80]
-                mov r1, byte[ds:0x80]
-                mov r2h, byte[ds:0x80]
-                mov r2l, byte[ds:0x81]
+                mov word[dg:0x80], 0x1234
+                mov r1, word[dg:0x80]
+                mov r2, byte[dg:0x80]
+                mov r0h, byte[dg:0x80]
+                mov r0l, byte[dg:0x81]
                 ",
                 new MachineState
                 {
                     CPU = new CpuState
                     {
-                        r0 = 0x1234,
-                        r1 = 0x0012,
-                        r2 = 0x1234
+                        r1 = 0x1234,
+                        r2 = 0x0012,
+                        r0 = 0x1234
                     },
                     RAMChecks = new()
                     {
@@ -152,14 +154,14 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x1234
                 mov r1, 0x40
-                mov word[ds:r1+0x10], r0
-                mov byte[ds:r1+0x20], r0
-                mov byte[ds:r1+0x30], r0h
-                mov byte[ds:r1+0x31], r0l
-                mov word[ds:r1-0x10], r0
-                mov byte[ds:r1-0x20], r0
-                mov byte[ds:r1-0x30], r0h
-                mov byte[ds:r1-0x2F], r0l
+                mov word[dg:r1+0x10], r0
+                mov byte[dg:r1+0x20], r0
+                mov byte[dg:r1+0x30], r0h
+                mov byte[dg:r1+0x31], r0l
+                mov word[dg:r1-0x10], r0
+                mov byte[dg:r1-0x20], r0
+                mov byte[dg:r1-0x30], r0h
+                mov byte[dg:r1-0x2F], r0l
                 ",
                 new MachineState
                 {
@@ -188,14 +190,14 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x1234
                 mov r1, 0x40
-                mov word[ds:r1+0x10], r0
-                mov byte[ds:r1+0x20], r0
-                mov byte[ds:r1+0x30], r0h
-                mov byte[ds:r1+0x31], r0l
-                mov word[ds:r1-0x10], r0
-                mov byte[ds:r1-0x20], r0
-                mov byte[ds:r1-0x30], r0h
-                mov byte[ds:r1-0x2F], r0l
+                mov word[dg:r1+0x10], 0x1234
+                mov byte[dg:r1+0x20], 0x34
+                mov byte[dg:r1+0x30], 0x12
+                mov byte[dg:r1+0x31], 0x34
+                mov word[dg:r1-0x10], 0x1234
+                mov byte[dg:r1-0x20], 0x1234
+                mov byte[dg:r1-0x30], 0x12
+                mov byte[dg:r1-0x2F], 0x34
                 ",
                 new MachineState
                 {
@@ -224,14 +226,12 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x90
                 mov r1, 0x40
-                mov word[ds:0x80], 0x1234
-                mov word[ds:r1+0x10], word[ds:r0-0x10]
-                mov word[ds:r1+0x20], byte[ds:r0-0x10]
-                mov byte[ds:r1+0x30], byte[ds:r0-0x10]
+                mov word[dg:0x80], 0x1234
+                mov word[dg:r1+0x10], word[dg:r0-0x10]
+                mov byte[dg:r1+0x30], byte[dg:r0-0x10]
                 mov r0, 0x70
-                mov word[ds:r1-0x10], word[ds:r0+0x10]
-                mov word[ds:r1-0x20], byte[ds:r0+0x10]
-                mov byte[ds:r1-0x30], byte[ds:r0+0x10]
+                mov word[dg:r1-0x10], word[dg:r0+0x10]
+                mov byte[dg:r1-0x30], byte[dg:r0+0x10]
                 ",
                 new MachineState
                 {
@@ -244,10 +244,8 @@ namespace EmulatorTests
                     {
                         [0x80] = 0x1234,
                         [0x50] = 0x1234,
-                        [0x60] = 0x0012,
                         [0x70] = 0x1200,
                         [0x30] = 0x1234,
-                        [0x20] = 0x0012,
                         [0x10] = 0x1200
                     }
                 }
@@ -261,13 +259,11 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x80
                 mov r1, 0x40
-                mov word[ds:r0], 0x1234
-                mov word[ds:r1+0x10], word[ds:r0]
-                mov word[ds:r1+0x20], byte[ds:r0]
-                mov byte[ds:r1+0x30], byte[ds:r0]
-                mov word[ds:r1-0x10], word[ds:r0]
-                mov word[ds:r1-0x20], byte[ds:r0]
-                mov byte[ds:r1-0x30], byte[ds:r0]
+                mov word[dg:r0], 0x1234
+                mov word[dg:r1+0x10], word[dg:r0]
+                mov byte[dg:r1+0x30], byte[dg:r0]
+                mov word[dg:r1-0x10], word[dg:r0]
+                mov byte[dg:r1-0x30], byte[dg:r0]
                 ",
                 new MachineState
                 {
@@ -279,11 +275,9 @@ namespace EmulatorTests
                     RAMChecks = new()
                     {
                         [0x80] = 0x1234,
-                        [0x50] = 0x1234,
                         [0x60] = 0x3400,
                         [0x70] = 0x1200,
                         [0x30] = 0x1234,
-                        [0x20] = 0x3400,
                         [0x10] = 0x1200
                     }
                 }
@@ -297,14 +291,12 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x80
                 mov r1, 0x40
-                mov word[ds:r0], 0x1234
-                mov word[ds:r1+0x10], word[ds:0x80]
-                mov word[ds:r1+0x20], byte[ds:0x80]
-                mov byte[ds:r1+0x30], byte[ds:0x80]
-                mov word[ds:r1-0x10], word[ds:0x80]
-                mov word[ds:r1-0x20], byte[ds:0x80]
-                mov byte[ds:r1-0x30], byte[ds:0x80]
-                mov word[ds:r1-0x40], word[0x0000:0x80]
+                mov word[dg:r0], 0x1234
+                mov word[dg:r1+0x10], word[dg:0x80]
+                mov byte[dg:r1+0x30], byte[dg:0x80]
+                mov word[dg:r1-0x10], word[dg:0x80]
+                mov byte[dg:r1-0x30], byte[dg:0x80]
+                mov word[dg:r1-0x40], word[0x0000:0x80]
                 ",
                 new MachineState
                 {
@@ -317,10 +309,8 @@ namespace EmulatorTests
                     {
                         [0x80] = 0x1234,
                         [0x50] = 0x1234,
-                        [0x60] = 0x0012,
                         [0x70] = 0x1200,
                         [0x30] = 0x1234,
-                        [0x20] = 0x0012,
                         [0x10] = 0x1200,
                         [0x00] = 0x1234
                     }
@@ -333,19 +323,19 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov r0, 0x80
-                mov r1, 0x1234
-                mov word[ds:r0], r1
-                mov r0, 0x40
-                mov byte[ds:r0], r1l
-                mov r0, 0x41
-                mov byte[ds:r0], r1h
+                mov r2, 0x80
+                mov r0, 0x1234
+                mov word[dg:r2], r1
+                mov r2, 0x40
+                mov byte[dg:r2], r0l
+                mov r2, 0x41
+                mov byte[dg:r2], r0h
                 ",
                 new MachineState
                 {
                     CPU = new CpuState
                     {
-                        r0 = 0x0041,
+                        r2 = 0x0041,
                         r1 = 0x1234
                     },
                     RAMChecks = new()
@@ -363,11 +353,11 @@ namespace EmulatorTests
             AssertState(
                 @"
                 mov r0, 0x80
-                mov word[ds:r0], 0x1234
+                mov word[dg:r0], 0x1234
                 mov r0, 0x50
-                mov byte[ds:r0], 0x12
+                mov byte[dg:r0], 0x12
                 mov r0, 0x51
-                mov byte[ds:r0], 0x34
+                mov byte[dg:r0], 0x34
                 ",
                 new MachineState
                 {
@@ -391,16 +381,14 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x80
                 mov r1, 0x40
-                mov r2, 0x90
                 mov r3, 0xA0
-                mov word[ds:0x50], 0x1234
-                mov word[ds:0x60], 0x1234
-                mov word[ds:r0], word[ds:r1+0x10]
-                mov word[ds:r2], byte[ds:r1+0x20]
-                mov byte[ds:r3], byte[ds:r1+0x20]
+                mov word[dg:0x50], 0x1234
+                mov word[dg:0x60], 0x1234
+                mov word[dg:r0], word[dg:r1+0x10]
+                mov byte[dg:r3], byte[dg:r1+0x20]
                 mov r3, 0xA1
                 mov r1, 0x52
-                mov byte[ds:r3], byte[ds:r1-0x01]
+                mov byte[dg:r3], byte[dg:r1-0x01]
                 ",
                 new MachineState
                 {
@@ -408,7 +396,6 @@ namespace EmulatorTests
                     {
                         r0 = 0x0080,
                         r1 = 0x0052,
-                        r2 = 0x0090,
                         r3 = 0x00A1
                     },
                     RAMChecks = new()
@@ -416,7 +403,6 @@ namespace EmulatorTests
                         [0x50] = 0x1234,
                         [0x60] = 0x1234,
                         [0x80] = 0x1234,
-                        [0x90] = 0x0012,
                         [0xA0] = 0x1234
                     }
                 }
@@ -430,13 +416,11 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x80
                 mov r1, 0x40
-                mov r2, 0x90
                 mov r3, 0xA0
-                mov word[ds:0x40], 0x1234
-                mov word[ds:0x60], 0x1234
-                mov word[ds:r0], word[ds:r1]
-                mov word[ds:r2], byte[ds:r1]
-                mov byte[ds:r3], byte[ds:r1]
+                mov word[dg:0x40], 0x1234
+                mov word[dg:0x60], 0x1234
+                mov word[dg:r0], word[dg:r1]
+                mov byte[dg:r3], byte[dg:r1]
                 ",
                 new MachineState
                 {
@@ -444,7 +428,6 @@ namespace EmulatorTests
                     {
                         r0 = 0x0080,
                         r1 = 0x0040,
-                        r2 = 0x0090,
                         r3 = 0x00A0
                     },
                     RAMChecks = new()
@@ -452,7 +435,6 @@ namespace EmulatorTests
                         [0x40] = 0x1234,
                         [0x60] = 0x1234,
                         [0x80] = 0x1234,
-                        [0x90] = 0x0012,
                         [0xA0] = 0x1200
                     }
                 }
@@ -467,10 +449,9 @@ namespace EmulatorTests
                 mov r0, 0x80
                 mov r1, 0x90
                 mov r2, 0xA0
-                mov word[ds:0x40], 0x1234
-                mov word[ds:r0], word[ds:0x40]
-                mov word[ds:r1], byte[ds:0x40]
-                mov byte[ds:r2], byte[ds:0x40]
+                mov word[dg:0x40], 0x1234
+                mov word[dg:r0], word[dg:0x40]
+                mov byte[dg:r2], byte[dg:0x40]
                 ",
                 new MachineState
                 {
@@ -484,7 +465,6 @@ namespace EmulatorTests
                     {
                         [0x40] = 0x1234,
                         [0x80] = 0x1234,
-                        [0x90] = 0x0012,
                         [0xA0] = 0x1200
                     }
                 }
@@ -497,9 +477,9 @@ namespace EmulatorTests
             AssertState(
                 @"
                 mov r0, 0x1234
-                mov word[ds:0x40], r0
-                mov word[ds:0x50], r0h
-                mov byte[ds:0x60], r0l
+                mov word[dg:0x40], r0
+                mov word[dg:0x50], r0h
+                mov byte[dg:0x60], r0l
                 ",
                 new MachineState
                 {
@@ -522,9 +502,9 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov word[ds:0x40], 0x1234
-                mov word[ds:0x50], 0x12
-                mov byte[ds:0x60], 0x34
+                mov word[dg:0x40], 0x1234
+                mov word[dg:0x50], 0x12
+                mov byte[dg:0x60], 0x34
                 ",
                 new MachineState
                 {
@@ -549,12 +529,11 @@ namespace EmulatorTests
                 @"
                 mov r0, 0x80
                 mov r1, 0x90
-                mov word[ds:r1], 0x1234
-                mov word[ds:0x40], word[ds:r0+0x10]
-                mov word[ds:0x50], byte[ds:r0+0x10]
-                mov byte[ds:0x60], byte[ds:r0+0x10]
+                mov word[dg:r1], 0x1234
+                mov word[dg:0x40], word[dg:r0+0x10]
+                mov byte[dg:0x60], byte[dg:r0+0x10]
                 mov r0, 0xA0
-                mov byte[ds:0x61], byte[ds:r0-0x0F]
+                mov byte[dg:0x61], byte[dg:r0-0x0F]
                 ",
                 new MachineState
                 {
@@ -567,7 +546,6 @@ namespace EmulatorTests
                     {
                         [0x90] = 0x1234,
                         [0x40] = 0x1234,
-                        [0x50] = 0x0012,
                         [0x60] = 0x1234,
                     }
                 }
@@ -580,10 +558,9 @@ namespace EmulatorTests
             AssertState(
                 @"
                 mov r0, 0x80
-                mov word[ds:0x80], 0x1234
-                mov word[ds:0x40], word[ds:r0]
-                mov word[ds:0x50], byte[ds:r0]
-                mov byte[ds:0x60], byte[ds:r0]
+                mov word[dg:0x80], 0x1234
+                mov word[dg:0x40], word[dg:r0]
+                mov byte[dg:0x60], byte[dg:r0]
                 ",
                 new MachineState
                 {
@@ -595,7 +572,6 @@ namespace EmulatorTests
                     {
                         [0x80] = 0x1234,
                         [0x40] = 0x1234,
-                        [0x50] = 0x0012,
                         [0x60] = 0x1200,
                     }
                 }
@@ -607,10 +583,9 @@ namespace EmulatorTests
         {
             AssertState(
                 @"
-                mov word[ds:0x80], 0x1234
-                mov word[ds:0x40], word[ds:0x80]
-                mov word[ds:0x50], byte[ds:0x80]
-                mov byte[ds:0x60], byte[ds:0x80]
+                mov word[dg:0x80], 0x1234
+                mov word[dg:0x40], word[dg:0x80]
+                mov byte[dg:0x60], byte[dg:0x80]
                 ",
                 new MachineState
                 {
@@ -622,7 +597,6 @@ namespace EmulatorTests
                     {
                         [0x80] = 0x1234,
                         [0x40] = 0x1234,
-                        [0x50] = 0x0012,
                         [0x60] = 0x1200,
                     }
                 }
@@ -1756,7 +1730,7 @@ namespace EmulatorTests
                     r1 = 9,
                     r2 = 0,
                     r3 = 9,
-                    ss = 0,
+                    sg = 0,
                     sp = 0
                 }
             );
@@ -6847,7 +6821,7 @@ namespace EmulatorTests
             var assembler = new Assembler(microcodeRom);
             var program = assembler.AssembleSource(
                 "nop\n" +
-                "sie 0\n" +
+                "sff 0\n" +
                 source
             );
             var hlt = assembler.AssembleSource("hlt");

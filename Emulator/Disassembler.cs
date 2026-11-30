@@ -1,237 +1,239 @@
-﻿namespace Emulator
+﻿using System.Text;
+
+namespace Emulator
 {
     public sealed class Disassembler
     {
         private readonly Dictionary<int, MicrocodeRom.Opcode> opcodeMetadata;
+        private readonly Dictionary<int, IReadOnlyList<OperandType>> reverseOperandTable;
         private readonly Machine machine;
 
         public Disassembler(MicrocodeRom microcodeRom, Machine machine)
         {
             opcodeMetadata = microcodeRom?.OpcodeMetadata?.ToDictionary(
-                x => x.Value.Index,
+                x => x.Value.Index | (x.Value.OperandCount == 0 ? 0x8000 : 0),
                 x => x.Value
             ) ?? throw new ArgumentNullException(nameof(microcodeRom));
+
+            reverseOperandTable = new Dictionary<int, IReadOnlyList<OperandType>>();
+            foreach (var kvp in Microcode.OperandTable)
+            {
+                foreach (var value in kvp.Value)
+                {
+                    var parts = kvp.Key.Split(' ');
+                    var key = ((parts.Length & 0x07) << 8) | value;
+
+                    reverseOperandTable[key] = parts.Select(x => x switch
+                    {
+                        "REG" => OperandType.Reg,
+                        "IMM" => OperandType.Imm,
+                        "SZ[PG:REG+sIMM]" => OperandType.DerefSizePgRegPlusSImm,
+                        "SZ[PG:REG]" => OperandType.DerefSizePgReg,
+                        "SZ[PG:uIMM]" => OperandType.DerefSizePgUImm,
+                        _ => throw new ArgumentOutOfRangeException(nameof(x), x, "Unknown Operand Type Name")
+                    }).ToList();
+                }
+            }
 
             this.machine = machine ?? throw new ArgumentNullException(nameof(machine));
         }
 
         public string Disassemble(ushort segment, ushort offset)
         {
-            // 0 Operand (0OOOOO00 XXXXXXXX) NO FLAGS
-            // 1 Operand (1OOOOOAA AXXXXXXX) + Flags
-            // 2 Operand (0OOOOOAA ABBBXXXX) NO FLAGS
-
             var iword = machine.ReadWord(segment, offset);
+            var operand0 = machine.ReadWord(segment, (ushort)(offset + 2));
+            var operand1 = machine.ReadWord(segment, (ushort)(offset + 4));
             offset += 2;
 
-            int opcodeIndex = (iword & 0xFC00) >> 10;
+            int opcodeIndex;
+            if ((iword & 0x8F00) == 0)
+                opcodeIndex = ((iword & 0x7000) >> 12) | 0x8000;
+            else
+                opcodeIndex = ((iword & 0x7000) >> 10) | ((iword & 0x00C0) >> 6);
+
+            var conditional = (iword & 0x8000) switch
+            {
+                0x0000 => (Conditional)((iword & 0x0F00) >> 8),
+                _ => Conditional.None
+            };
+
             if (!opcodeMetadata.TryGetValue(opcodeIndex, out var metadata))
-                return $"; UNK {iword:X4}";
+                return $"; UNK {iword:X4} {operand0:X4} {operand1:X4}";
 
-            int operandCount = (opcodeIndex & 0x30) switch
+            var opcodeName = metadata.Name;
+            if (metadata.Name is "JMPS" or "JMPL") opcodeName = "JMP";
+
+            var sb = new StringBuilder(80);
+            sb.Append(opcodeName);
+            if (conditional != Conditional.None && conditional != Conditional.Operandless)
             {
-                0x30 => 1,
-                0x20 => 1,
-                0x10 => 2,
-                0x00 => 0,
-                _ => 0
-            };
-
-            string? operandA = null;
-            string? operandB = null;
-            var operand1Type = operandCount >= 1 ? (OperandType)((iword & 0x0380) >> 7) : OperandType.None;
-            var operand2Type = operandCount >= 2 ? (OperandType)((iword & 0x0070) >> 4) : OperandType.None;
-            var isFlipped = false;
-
-            if (operandCount >= 2)
-            {
-                var operandCombination = (byte)(((byte)operand1Type << 4) | (byte)operand2Type);
-                var operandCombinationIdx = metadata.OperandCombinations.FindIndex(x => (x & 0x7F) == operandCombination);
-                isFlipped = operandCombinationIdx != -1
-                         && (metadata.OperandCombinations[operandCombinationIdx] & 0x80) != 0;
+                sb.Append('.');
+                sb.Append(conditional.ToString().ToUpperInvariant());
             }
 
-            if (isFlipped)
-                (operand1Type, operand2Type) = (operand2Type, operand1Type);
+            sb.Append(' ');
 
-            switch (operand1Type)
+            var iT = (iword & 0x8000) >> 15;
+            var iS = (iword & 0x20) != 0 ? 1 : 0;
+            var operandIndex = ((metadata.OperandCount & 0x07) << 8) | (iT << 5) | (iword & 0x1F);
+
+            IReadOnlyList<OperandType>? operands = null;
+            if (metadata.OperandCount > 0 && !reverseOperandTable.TryGetValue(operandIndex, out operands))
+                return $"; UNK {iword:X4} {operand0:X4} {operand1:X4}";
+
+            var operandFormat = Microcode.OperandFormats[operandIndex & 0x07];
+            int regIndex = 0, immIndex = 0;
+            for (int k = 0; operands != null && k < metadata.OperandCount; ++k)
             {
-                case OperandType.Reg:
-                    operandA = ParseRegisterName(iword & 0x000F);
-                    break;
+                var operand = operands[k];
+                int regOperand;
+                short immValue;
 
-                case OperandType.Imm8:
+                if (IsRegRefOperand(operand))
                 {
-                    operandA = $"0x{machine.ReadByte(segment, offset):X2}";
-                    offset += 1;
-                    break;
-                }
-
-                case OperandType.Imm16:
-                {
-                    operandA = $"0x{machine.ReadWord(segment, offset):X4}";
-                    offset += 2;
-                    break;
-                }
-
-                case OperandType.DerefWordSegReg:
-                case OperandType.DerefByteSegReg:
-                {
-                    var operand = iword & 0x000F;
-                    var busWidthName = operand1Type == OperandType.DerefWordSegReg ? "WORD" : "BYTE";
-                    var regName = ParseSegRegIndex(operand);
-                    operandA = $"{busWidthName} [{regName}]";
-                    break;
-                }
-
-                case OperandType.DerefWordSegRegPlusSImm:
-                case OperandType.DerefByteSegRegPlusSImm:
-                {
-                    var operand = iword & 0x000F;
-                    var busWidthName = operand1Type == OperandType.DerefWordSegRegPlusSImm ? "WORD" : "BYTE";
-                    var regName = ParseSegRegIndex(operand);
-                    var immWidth = SelectOperandWidth(operand);
-
-                    short immValue;
-                    if (immWidth == 1)
-                        immValue = (short)-machine.ReadByte(segment, offset);
-                    else
-                        immValue = (short)-machine.ReadWord(segment, offset);
-                    offset += (ushort)immWidth;
-
-                    if (immValue == 0)
-                        operandA = $"{busWidthName} [{regName}]";
-                    else
+                    var idx = (iT << 4) | regIndex;
+                    regOperand = idx switch
                     {
-                        var signStr = (immValue & 0x8000) != 0 ? "" : "+";
-                        operandA = $"{busWidthName} [{regName}{signStr}{immValue}]";
-                    }
-                    break;
+                        0x00 => (operand0 & 0xF000) >> 12,
+                        0x01 => (operand0 & 0x0F00) >> 8,
+                        0x02 => (operand0 & 0x00F0) >> 4,
+                        0x10 => (iword & 0x0F00) >> 8,
+                        0x11 => (operand0 & 0xF000) >> 12,
+                        0x12 => (operand0 & 0x0F00) >> 8,
+                        _ => throw new ArgumentOutOfRangeException(nameof(idx), idx, "Illegal RegIndex")
+                    };
+
+                    ++regIndex;
                 }
+                else
+                    regOperand = -1;
 
-                case OperandType.DerefSegUImm16:
+                if (IsImmRefOperand(operand))
                 {
-                    var operand = iword & 0x000F;
-                    var segName = ParseSegmentIndex(operand);
-                    var immWidth = SelectOperandWidth(operand);
-                    var busWidthName = immWidth == 2 ? "WORD" : "BYTE";
-                    operandA = $"{busWidthName} [{segName}:0x{machine.ReadWord(segment, offset):X4}]";
-                    offset += 2;
-                    break;
-                }
-            }
-
-            switch (operand2Type)
-            {
-                case OperandType.Reg:
-                    operandB = ParseRegisterName(machine.ReadByte(segment, offset) & 0x0F);
-                    offset += 1;
-                    break;
-
-                case OperandType.Imm8:
-                {
-                    operandB = $"0x{machine.ReadByte(segment, offset):X2}";
-                    offset += 1;
-                    break;
-                }
-
-                case OperandType.Imm16:
-                {
-                    operandB = $"0x{machine.ReadWord(segment, offset):X4}";
-                    offset += 2;
-                    break;
-                }
-
-                case OperandType.DerefWordSegReg:
-                case OperandType.DerefByteSegReg:
-                {
-                    var operand = machine.ReadByte(segment, offset) & 0x0F;
-                    var busWidthName = operand2Type == OperandType.DerefWordSegReg ? "WORD" : "BYTE";
-                    var regName = ParseSegRegIndex(operand);
-                    operandB = $"{busWidthName} [{regName}]";
-                    offset += 1;
-                    break;
-                }
-
-                case OperandType.DerefWordSegRegPlusSImm:
-                case OperandType.DerefByteSegRegPlusSImm:
-                {
-                    var operand = machine.ReadByte(segment, offset) & 0x0F;
-                    var busWidthName = operand2Type == OperandType.DerefWordSegRegPlusSImm ? "WORD" : "BYTE";
-                    var regName = ParseSegRegIndex(operand);
-                    var immWidth = SelectOperandWidth(operand);
-                    offset += 1;
-                    short immValue;
-                    if (immWidth == 1)
-                        immValue = (short)-machine.ReadByte(segment, offset);
-                    else
-                        immValue = (short)-machine.ReadWord(segment, offset);
-                    offset += (ushort)immWidth;
-                    if (immValue == 0)
-                        operandB = $"{busWidthName} [{regName}]";
-                    else
+                    int immOffset, immLength;
+                    if (immIndex == 0)
                     {
-                        var signStr = (immValue & 0x8000) != 0 ? "" : "+";
-                        operandB = $"{busWidthName} [{regName}{signStr}{immValue}]";
+                        immOffset = operandFormat.OffsetA;
+                        immLength = operandFormat.LengthA;
                     }
-                    break;
+                    else if (immIndex == 1)
+                    {
+                        immOffset = operandFormat.OffsetB;
+                        immLength = operandFormat.LengthB;
+                    }
+                    else
+                        throw new ArgumentOutOfRangeException(nameof(immIndex), immIndex, "Illegal ImmIndex");
+
+                    var imm = ((long)iword << 32) | ((long)operand0 << 16) | operand1;
+                    var lsbOffset = 48 - immOffset - immLength;
+                    var immMask = (int)Math.Pow(2, immLength) - 1;
+                    immValue = (short)((imm & (immMask << lsbOffset)) >> lsbOffset);
+
+                    ++immIndex;
+                }
+                else
+                    immValue = -1;
+
+                var busWidthName = iS == 1 ? "WORD" : "BYTE";
+                string value;
+                switch (operand)
+                {
+                    case OperandType.Reg:
+                        value = ParseRegisterName(regOperand);
+                        break;
+
+                    case OperandType.Imm:
+                        value = $"0x{immValue:X4}";
+                        break;
+
+                    case OperandType.DerefSizePgReg:
+                    {
+                        var regName = ParsePgRegIndex(regOperand);
+                        value = $"{busWidthName} [{regName}]";
+                        break;
+                    }
+
+                    case OperandType.DerefSizePgRegPlusSImm:
+                    {
+                        var regName = ParsePgRegIndex(regOperand);
+
+                        if (immValue == 0)
+                            value = $"{busWidthName} [{regName}]";
+                        else
+                        {
+                            immValue = (short)-immValue;
+                            var signStr = (immValue & 0x8000) != 0 ? "" : "+";
+                            value = $"{busWidthName} [{regName}{signStr}{immValue}]";
+                        }
+                        break;
+                    }
+
+                    case OperandType.DerefSizePgUImm:
+                    {
+                        var segName = ParsePageIndex(regOperand);
+                        value = $"{busWidthName} [{segName}:0x{machine.ReadWord(segment, offset):X4}]";
+                        offset += 2;
+                        break;
+                    }
+
+                    default:
+                        value = "<UNK>";
+                        break;
                 }
 
-                case OperandType.DerefSegUImm16:
-                {
-                    var operand = machine.ReadByte(segment, offset) & 0x0F;
-                    var segName = ParseSegmentIndex(operand);
-                    var immWidth = SelectOperandWidth(operand);
-                    var busWidthName = immWidth == 2 ? "WORD" : "BYTE";
-                    offset += 1;
-                    operandB = $"{busWidthName} [{segName}:0x{machine.ReadWord(segment, offset):X4}]";
-                    offset += 2;
-                    break;
-                }
+                sb.Append(value);
+                if (k < metadata.OperandCount - 1)
+                    sb.Append(", ");
             }
 
-            if (isFlipped)
-                (operandA, operandB) = (operandB, operandA);
-
-            return operandCount switch
-            {
-                0 => metadata.Name,
-                1 => $"{metadata.Name} {operandA}",
-                2 => $"{metadata.Name} {operandA}, {operandB}",
-                _ => $"; UNK {iword:X4}"
-            };
+            return sb.ToString();
         }
 
         private readonly static string[] Registers =
         {
-            "R0", "R1", "R2", "R3", "SP", "SS", "CS", "DS",
-            "R0H", "R0L", "R1H", "R1L", "R2H", "R2L", "R3H", "R3L"
+            "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7",
+            "SP", "SG", "CG", "DG", "TG", "R0L", "R0H", "R1L"
         };
         private static string ParseRegisterName(int idx)
         {
-            return Registers[idx];
+            return Registers.ElementAtOrDefault(idx) ?? "??";
         }
 
-        private readonly static string[] SegRegs =
+        private readonly static string[] PgRegs =
         {
-            "DS:R0", "DS:R1", "DS:R2", "DS:R3", "SS:SP", "SS:R1", "CS:R2", "DS:R3",
-            "SS:R0", "CS:R0", "0xE000:R1", "0xC000:R1", "0x8000:R2", "0x4000:R2", "0x2000:R3", "0x0000:R3"
+            "DG:R0", "DG:R1", "DG:R2", "DG:R3", "DG:R4", "SG:R5", "TG:R6", "CG:R7",
+            "SG:SP", "SG:R1", "0xE000:R5", "0xC000:R5", "0x8000:R6", "0x4000:R6", "0x2000:R7", "0x0000:R7"
         };
-        private static string ParseSegRegIndex(int idx)
+        private static string ParsePgRegIndex(int idx)
         {
-            return SegRegs[idx];
+            return PgRegs.ElementAtOrDefault(idx) ?? "??";
         }
 
-        private readonly static string[] Segments =
+        private readonly static string[] Pages =
         {
-            "DS", "DS", "DS", "DS", "SS", "SS", "CS", "DS",
-            "SS", "CS", "0xE000", "0xC000", "0x8000", "0x4000", "0x2000", "0x0000"
+            "DG", "DG", "DG", "DG", "DG", "DG", "TG", "CG",
+            "SG", "SG", "0xE000", "0xC000", "0x8000", "0x4000", "0x2000", "0x0000"
         };
-        private static string ParseSegmentIndex(int idx)
+        private static string ParsePageIndex(int idx)
         {
-            return Segments[idx];
+            return Pages.ElementAtOrDefault(idx) ?? "??";
         }
 
-        private static int SelectOperandWidth(int index) => (index & 0xC) == 0x4 ? 1 : 2;
+        private static bool IsRegRefOperand(OperandType operandType)
+        {
+            return operandType
+                is OperandType.Reg
+                or OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm
+                or OperandType.DerefSizePgReg or OperandType.DerefBytePgReg or OperandType.DerefWordPgReg
+                or OperandType.DerefSizePgUImm or OperandType.DerefBytePgUImm or OperandType.DerefWordPgUImm;
+        }
+
+        private static bool IsImmRefOperand(OperandType operandType)
+        {
+            return operandType
+                is OperandType.Imm
+                or OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm
+                or OperandType.DerefSizePgUImm or OperandType.DerefBytePgUImm or OperandType.DerefWordPgUImm;
+        }
     }
 }

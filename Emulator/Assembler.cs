@@ -1,10 +1,16 @@
-﻿namespace Emulator
+﻿using System.Collections;
+using System.Numerics;
+using System.Reflection.Emit;
+
+namespace Emulator
 {
     public sealed class Assembler
     {
+        private static readonly Microcode.OperandFormat Imm8Format = new Microcode.OperandFormat(0, 8, 0, 0);
+        private static readonly Microcode.OperandFormat Imm16Format = new Microcode.OperandFormat(0, 16, 0, 0);
+
         private readonly Dictionary<string, short> labels = new();
-        private readonly Dictionary<long, string> fixups = new();
-        private Action<long>? resolveFixup1, resolveFixup2;
+        private readonly List<Fixup> fixups = new();
         private int origin;
 
         private readonly Dictionary<string, MicrocodeRom.Opcode> opcodeMetadata;
@@ -16,9 +22,10 @@
 
         public byte[] AssembleSource(string source)
         {
-            var format = OutputFormat.Bin;
+            var outputFormat = OutputFormat.Bin;
             origin = 0;
 
+            var inst = new byte[48 / 8];
             using var stream = new MemoryStream();
             using var writer = new BinaryWriter(stream);
 
@@ -73,23 +80,32 @@
                 if (string.IsNullOrEmpty(line))
                     continue;
 
-                string? operand1String = null;
-                string? operand2String = null;
+                Conditional conditional;
                 var opcodeString = string.Join("", line.TakeWhile(char.IsLetter)).ToUpperInvariant();
                 int j = opcodeString.Length;
+
+                if (j < line.Length && line[j] == '.')
+                {
+                    var conditionalString = string.Join("", line.Skip(j + 1).TakeWhile(char.IsLetter)).ToUpperInvariant();
+                    conditional = Enum.Parse<Conditional>(conditionalString, true);
+                    j += conditionalString.Length + 1;
+                }
+                else
+                    conditional = Conditional.None;
+
                 while (j < line.Length && char.IsWhiteSpace(line[j]))
                     ++j;
 
                 if (opcodeString == "FORMAT")
                 {
                     var operandString = line[j..];
-                    format = Enum.Parse<OutputFormat>(operandString, true);
+                    outputFormat = Enum.Parse<OutputFormat>(operandString, true);
                     continue;
                 }
                 else if (opcodeString == "ORIGIN")
                 {
                     var operandString = line[j..].ToUpperInvariant();
-                    TryParseImm(operandString, -1, out _, out var sOrigin);
+                    TryParseImm(operandString, out var sOrigin, out _);
                     origin = sOrigin & 0xFFFF;
                     continue;
                 }
@@ -131,235 +147,235 @@
                     else
                     {
                         operandString = operandString[j..];
-                        TryParseImm(operandString, -1, out var resultWidth, out var result);
-                        if (resultWidth != 1) throw new AssemblyException(i, $"The value {result:X16} does not fit within 1 byte of data.");
+                        if (!TryParseImm(operandString, out var result, out var fixup)
+                        ||  (result & 0xFF00) is not (0xFF or 0x00))
+                            throw new AssemblyException(i, $"The value {result:X16} does not fit within 1 byte of data.");
+                        fixup?.Invoke(stream.Position, 0, null, Imm8Format);
                         writer.Write((byte)(result & 0xFF));
                     }
                     continue;
                 }
                 else if (opcodeString == "DW")
                 {
-                    var operandString = line[j..];
-                    TryParseImm(operandString, -1, out _, out var result);
-                    writer.Write((byte)(result >> 8));
-                    writer.Write((byte)(result & 0xFF));
+                    while (j < line.Length)
+                    {
+                        var l = line.IndexOf(',', j);
+                        if (l == -1) l = line.Length;
+
+                        var operandString = line.Substring(j, l - j).Trim().ToUpperInvariant();
+                        TryParseImm(operandString, out var result, out var fixup);
+                        fixup?.Invoke(stream.Position, 0, null, Imm16Format);
+
+                        writer.Write((byte)(result >> 8));
+                        writer.Write((byte)(result & 0xFF));
+
+                        j = l + 1;
+                    }
+
                     continue;
                 }
-
-                int operandCount = 0;
-                var commaIdx = line.IndexOf(',', j);
-                if (commaIdx != -1)
+                else if (opcodeString == "JMP") // JMP SHORT, JMP LONG
                 {
-                    operandCount = 2;
-
-                    var k = commaIdx + 1;
-                    while (k < line.Length && char.IsWhiteSpace(line[k]))
-                        ++k;
-
-                    operand2String = line.Substring(k, line.Length - k).ToUpperInvariant();
+                    // HACK Kinda dumb, but I like the syntax
+                    opcodeString = line.IndexOf(',', j) == -1 ? "JMPS" : "JMPL";
                 }
-                else
-                {
-                    operandCount = 1;
-                    commaIdx = line.Length;
-                }
-
-                operand1String = line.Substring(j, commaIdx - j).ToUpperInvariant();
-                if (operand1String.Length == 0)
-                    operandCount = 0;
-
-                resolveFixup1 = resolveFixup2 = null;
-                var operand1 = ParseOperand(i, 0, operand1String);
-                var operand2 = ParseOperand(i, 1, operand2String);
                 
                 if (!opcodeMetadata.TryGetValue(opcodeString, out var metadata))
                     throw new AssemblyException(i, $"Unknown opcode '{opcodeString}'");
 
-                var (opcode, operandOrder) = ParseOpcode(i, metadata, operandCount, operand1.Type, operand2.Type);
+                var operands = new List<Operand>();
 
-                Operand? operandB, operandA;
-                Action<long>? resolveFixupB, resolveFixupA;
-                if (operandCount == 2)
+                while (j < line.Length)
                 {
-                    if (!operandOrder)
-                    {
-                        operandA = operand1; resolveFixupA = resolveFixup1;
-                        operandB = operand2; resolveFixupB = resolveFixup2;
-                    }
-                    else if (operandOrder)
-                    {
-                        operandA = operand2; resolveFixupA = resolveFixup2;
-                        operandB = operand1; resolveFixupB = resolveFixup1;
-                    }
-                    else
-                        throw new AssemblyException(i, $"Illegal operand direction specified in metadata '{opcodeString}'");
+                    var l = line.IndexOf(',', j);
+                    if (l == -1) l = line.Length;
+
+                    var operandString = line.Substring(j, l - j).Trim().ToUpperInvariant();
+                    var operand = ParseOperand(i, operandString);
+                    operands.Add(operand);
+
+                    j = l + 1;
                 }
-                else if (operandCount == 1)
+
+                if (metadata.OperandCount != operands.Count)
+                    throw new AssemblyException(i, $"Opcode '{metadata.Name}' expected {metadata.OperandCount} operands, received {operands.Count} instead");
+
+                // TOOOCCCC OOSIIFFF
+                var operandTypes = operands.Select(x => ToGenericType(x.Type)).ToList();
+                var operandCombo = metadata.OperandCombinations.FirstOrDefault(x => x.SequenceEqual(operandTypes));
+                if (operandCombo == null)
+                    throw new AssemblyException(i, $"Opcode '{metadata.Name}' does not support the operand combination {string.Join(' ', operands)}");
+                if (operands.Count == 0 && conditional != Conditional.None)
+                    throw new AssemblyException(i, $"Opcode '{metadata.Name}' does not support flags");
+                
+                var iS = -1;
+                var immALength = 0;
+                var immBLength = 0;
+                foreach (var operand in operands)
                 {
-                    operandA = operand1; resolveFixupA = resolveFixup1;
-                    operandB = null; resolveFixupB = null;
+                    if (IsImmRefOperand(operand))
+                    {
+                        if (immALength == 0)
+                            immALength = GetImmSizeBits(operand.ImmValue);
+                        else if (immBLength == 0)
+                            immBLength = GetImmSizeBits(operand.ImmValue);
+                        else
+                            throw new AssemblyException(i, "Excessive immediates");
+                    }
+
+                    var sz = operand.Type switch
+                    {
+                        OperandType.Reg => -1,
+                        OperandType.Imm => -1,
+                        OperandType.DerefBytePgRegPlusSImm => 0,
+                        OperandType.DerefWordPgRegPlusSImm => 1,
+                        OperandType.DerefBytePgReg => 0,
+                        OperandType.DerefWordPgReg => 1,
+                        OperandType.DerefBytePgUImm => 0,
+                        OperandType.DerefWordPgUImm => 1,
+                        _ => throw new ArgumentOutOfRangeException(nameof(operand.Type), operand.Type, "Illegal Operand Type")
+                    };
+
+                    if (sz != -1)
+                    {
+                        if (iS == -1)
+                            iS = sz;
+                        else if (sz != iS)
+                            throw new AssemblyException(i, "Cannot mix byte and word addressing modes");
+                    }
                 }
+
+                iS = Math.Clamp(iS, 0, 1);
+
+                var iT = conditional == Conditional.None ? 1 : 0;
+
+                var operandIndex = -1;
+                var operandKey = Microcode.ResolveOperandKey(operandTypes);
+                var operandIndices = Microcode.OperandTable.GetValueOrDefault(operandKey);
+                if (operandIndices != null)
+                {
+                    int fmtImmALen = int.MaxValue;
+                    int fmtImmBLen = int.MaxValue;
+                    foreach (var lOperandIndex in operandIndices)
+                    {
+                        var formatIndex = lOperandIndex & 0x07;
+                        var operandFormat = Microcode.OperandFormats[formatIndex];
+                        if (((lOperandIndex & 0x20) >> 5 == iT || (lOperandIndex & 0x20) >> 5 == 0)
+                        &&  operandFormat.LengthA < fmtImmALen && operandFormat.LengthA >= immALength
+                        &&  operandFormat.LengthB < fmtImmBLen && operandFormat.LengthB >= immBLength)
+                        {
+                            operandIndex = lOperandIndex;
+                            fmtImmALen = operandFormat.LengthA;
+                            fmtImmBLen = operandFormat.LengthB;
+                        }
+                    }
+
+                    iT = (operandIndex & 0x20) >> 5;
+                }
+
+                var ba = new BitArray(48);
+                
+                if (operands.Count == 0)
+                    ba.Write(1, 3, metadata.Index);
                 else
                 {
-                    operandA = null; resolveFixupA = null;
-                    operandB = null; resolveFixupB = null;
+                    if (operandIndex == -1)
+                        throw new AssemblyException(i, $"Unsupported Encoding {(conditional == Conditional.None ? "OP" : "OP.FL")} {string.Join(' ', operandTypes)}");
+
+                    ba.Write(0, 1, iT);
+                    ba.Write(1, 3, (metadata.Index & 0x1C) >> 2);
+                    ba.Write(4, 4, (int)conditional);
+                    ba.Write(8, 2, metadata.Index & 0x03);
+                    ba.Write(10, 1, iS);
+                    ba.Write(11, 5, operandIndex);
                 }
 
-                if (operandA != null)
+                int regIndex = 0, immIndex = 0;
+                for (int k = 0; k < operands.Count; ++k)
                 {
-                    if (operandA.Type is OperandType.Reg
-                                      or OperandType.DerefByteSegRegPlusSImm or OperandType.DerefWordSegRegPlusSImm
-                                      or OperandType.DerefByteSegReg or OperandType.DerefWordSegReg
-                                      or OperandType.DerefSegUImm16)
-                        opcode |= (ushort)(operandA.Data1 & 0x000F);
-                }
+                    var operand = operands[k];
 
-                writer.Write((byte)(opcode >> 8));
-                if (operandCount > 0)
-                    writer.Write((byte)(opcode & 0xFF));
-
-                if (operandA != null)
-                {
-                    resolveFixupA?.Invoke(stream.Position);
-
-                    ushort data;
-                    int width;
-
-                    switch (operandA.Type)
+                    if (IsRegRefOperand(operand))
                     {
-                        case OperandType.Reg:
-                            data = 0;
-                            width = 0; // Already encoded in opcode
-                            break;
-                        case OperandType.Imm8:
-                            data = (ushort)operandA.Data1;
-                            width = 1;
-                            break;
-                        case OperandType.Imm16:
-                            data = (ushort)operandA.Data1;
-                            width = 2;
-                            break;
-                        case OperandType.DerefByteSegRegPlusSImm:
-                        case OperandType.DerefWordSegRegPlusSImm:
-                            data = (ushort)operandA.Data2;
-                            width = (operandA.Data1 & 0x0C) == 0x04 ? 1 : 2;
-                            break;
-                        case OperandType.DerefByteSegReg:
-                        case OperandType.DerefWordSegReg:
-                            data = 0;
-                            width = 0;
-                            break;
-                        case OperandType.DerefSegUImm16:
-                            data = (ushort)operandA.Data2;
-                            width = 2;
-                            break;
-                        default:
-                            throw new AssemblyException(i, $"Unhandled operandA type {operandA.Type}");
+                        var idx = (iT << 4) | regIndex;
+                        var offset = idx switch
+                        {
+                            0x00 => 16,
+                            0x01 => 20,
+                            0x02 => 24,
+                            0x10 => 4,
+                            0x11 => 16,
+                            0x12 => 20,
+                            _ => throw new ArgumentOutOfRangeException(nameof(idx), idx, "Illegal RegIndex")
+                        };
+
+                        ba.Write(offset, 4, operand.RegIndex);
+                        ++regIndex;
                     }
 
-                    if (width == 1)
-                        writer.Write((byte)data);
-                    else if (width == 2)
+                    if (IsImmRefOperand(operand))
                     {
-                        writer.Write((byte)(data >> 8));
-                        writer.Write((byte)(data & 0xFF));
+                        var operandFormat = Microcode.OperandFormats[operandIndex & 0x07];
+                        int offset, length;
+                        if (immIndex == 0)
+                        {
+                            offset = operandFormat.OffsetA;
+                            length = operandFormat.LengthA;
+                        }
+                        else if (immIndex == 1)
+                        {
+                            offset = operandFormat.OffsetB;
+                            length = operandFormat.LengthB;
+                        }
+                        else
+                            throw new ArgumentOutOfRangeException(nameof(immIndex), immIndex, "Illegal ImmIndex");
+
+                        operand.Fixup?.Invoke(stream.Position, immIndex, operand, operandFormat);
+                        
+                        ba.Write(offset, length, operand.ImmValue);
+                        ++immIndex;
                     }
                 }
 
-                if (operandB != null)
-                {
-                    resolveFixupB?.Invoke(stream.Position);
-
-                    ushort data;
-                    int width;
-
-                    switch (operandB.Type)
-                    {
-                        case OperandType.Reg:
-                            data = (ushort)operandB.Data1;
-                            width = 1;
-                            break;
-                        case OperandType.Imm8:
-                            data = (ushort)operandB.Data1;
-                            width = 1;
-                            break;
-                        case OperandType.Imm16:
-                            data = (ushort)operandB.Data1;
-                            width = 2;
-                            break;
-                        case OperandType.DerefByteSegRegPlusSImm:
-                        case OperandType.DerefWordSegRegPlusSImm:
-                            writer.Write((byte)operandB.Data1);
-                            data = (ushort)operandB.Data2;
-                            width = (operandB.Data1 & 0x0C) == 0x04 ? 1 : 2;
-                            break;
-                        case OperandType.DerefByteSegReg:
-                        case OperandType.DerefWordSegReg:
-                            writer.Write((byte)operandB.Data1);
-                            data = 0;
-                            width = 0;
-                            break;
-                        case OperandType.DerefSegUImm16:
-                            writer.Write((byte)operandB.Data1);
-                            data = (ushort)operandB.Data2;
-                            width = 2;
-                            break;
-                        default:
-                            throw new AssemblyException(i, $"Unhandled operandB type {operandB.Type}");
-                    }
-
-                    if (width == 1)
-                        writer.Write((byte)data);
-                    else if (width == 2)
-                    {
-                        writer.Write((byte)(data >> 8));
-                        writer.Write((byte)(data & 0xFF));
-                    }
-                }
+                var size = Microcode.ResolveEncodedInstructionSizeInBytes(operandTypes, operandIndex);
+                ba.CopyTo(inst, 0);
+                Array.Reverse(inst);
+                writer.Write(inst, 0, size);
             }
 
-            foreach (var kvp in fixups)
+            writer.Flush();
+            var buffer = stream.GetBuffer();
+            foreach (var fixup in fixups)
             {
-                if (!labels.TryGetValue(kvp.Value, out var address))
-                    throw new AssemblyException(-1, $"Reference to undeclared label '{kvp.Value}'");
+                if (!labels.TryGetValue(fixup.Label, out var address))
+                    throw new AssemblyException(-1, $"Reference to undeclared label '{fixup.Label}'");
 
-                stream.Position = kvp.Key;
-                var imm16 = (ushort)(origin + address);
-                writer.Write((byte)(imm16 >> 8));
-                writer.Write((byte)(imm16 & 0xFF));
+                if (fixup.IsNegative)
+                    address = (short)-address;
+
+                Array.Copy(buffer, fixup.Position, inst, 0, 6);
+                Array.Reverse(inst);
+                var ba = new BitArray(inst);
+                if (fixup.ImmIndex == 0)
+                    ba.Write(fixup.Format.OffsetA, fixup.Format.LengthA, address);
+                else if (fixup.ImmIndex == 1)
+                    ba.Write(fixup.Format.OffsetB, fixup.Format.LengthB, address);
+                else
+                    throw new ArgumentOutOfRangeException(nameof(fixup.ImmIndex), fixup.ImmIndex, "Illegal ImmIndex");
+
+                writer.BaseStream.Position = fixup.Position;
+                ba.CopyTo(inst, 0);
+                Array.Reverse(inst);
+                writer.Write(inst, 0, 6);
             }
 
             return stream.ToArray();
         }
 
-        private (ushort, bool) ParseOpcode(int line, MicrocodeRom.Opcode metadata, int operandCount, OperandType operand1, OperandType operand2)
+        private Operand ParseOperand(int line, string? operand)
         {
-            if (metadata.OperandCount != operandCount)
-                throw new AssemblyException(line, $"Opcode '{metadata.Name}' expected {metadata.OperandCount} operands, received {operandCount} instead");
-            
-            int result = 0;
-            result |= (metadata.Index & 0x3F) << 10;
-            result |= ((byte)operand1 & 0x07) << 7;
-            result |= ((byte)operand2 & 0x07) << 4;
-
-            if (operandCount > 0)
-            {
-                var operandCombination = (byte)(((byte)((int)operand1 & 0x07) << 4) | (byte)((int)operand2 & 0x07));
-                var operandCombinationIdx =
-                    metadata.OperandCombinations.FindIndex(x => (x & 0x7F) == operandCombination);
-                if (operandCombinationIdx == -1)
-                    throw new AssemblyException(line,
-                        $"Opcode '{metadata.Name}' does not support the operand combination {operand1}, {operand2}");
-
-                return ((ushort)result, (metadata.OperandCombinations[operandCombinationIdx] & 0x80) != 0);
-            }
-            else
-                return ((ushort)result, false);
-        }
-
-        private Operand ParseOperand(int line, int operandIdx, string? operand)
-        {
-            short data1, data2;
+            RegisterFixup? fixup;
+            short regIndex, immValue;
             
             if (string.IsNullOrEmpty(operand))
                 return new Operand(OperandType.None);
@@ -368,18 +384,17 @@
             if (operand.Length >= 2 && operand[0] == '\'')
             {
                 // TODO Escape codes '^n
-                return new Operand(OperandType.Imm8, (byte)operand[1]);
+                return new Operand(OperandType.Imm, ImmValue: (byte)operand[1]);
             }
 
             // REG
-            if ((data1 = ParseRegisterIndex(operand)) != -1)
-                return new Operand(OperandType.Reg, data1);
+            if ((regIndex = ParseRegisterIndex(operand)) != -1)
+                return new Operand(OperandType.Reg, RegIndex: regIndex);
             
             // IMM
-            if (TryParseImm(operand, operandIdx, out var data1Width, out data1))
+            if (TryParseImm(operand, out immValue, out fixup))
             {
-                var imm1Type = data1Width == 1 ? OperandType.Imm8 : OperandType.Imm16;
-                return new Operand(imm1Type, data1);
+                return new Operand(OperandType.Imm, ImmValue: immValue, Fixup: fixup);
             }
 
             // [REG+IMM] / [IMM]
@@ -405,49 +420,47 @@
                 var indOperand = operand.Substring(1, operand.Length - 2);
                 var regOperand = operand.Substring(1, signIdx != -1 ? signIdx - 1 : operand.Length - 2);
 
-                // [SEG:REG] / [SEG:REG+sIMM]
-                ParseSegRegIndex(regOperand, out data1, out var data1ImmWidth);
-                if (data1 != -1)
+                // [PG:REG] / [PG:REG+sIMM]
+                regIndex = ParsePgRegIndex(regOperand);
+                if (regIndex != -1)
                 {
-                    //if (data1ImmWidth != (isByte ? 1 : 2))
-                    //    throw new AssemblyException(line,  $"Illegal Addressing Mode for SEG:REG '{operand}'");
-
                     OperandType operandType;
 
                     if ((signIdx = indOperand.IndexOfAny(SignChars)) != -1)
                     {
-                        // [SEG:REG+sIMM]
+                        // [PG:REG+sIMM]
                         var sign = indOperand[signIdx] == '-' ? -1 : 1;
                         var numberString = indOperand.Substring(signIdx + 1, indOperand.Length - signIdx - 1);
-                        if (!TryParseImm(numberString, operandIdx, out var data2ImmWidth, out data2))
+                        if (!TryParseImm(numberString, out immValue, out fixup))
                             throw new AssemblyException(line, $"Illegal operand '{operand}'");
-                        if (data2ImmWidth > data1ImmWidth)
-                            throw new AssemblyException(line, $"Operand sImm would overflow {data2ImmWidth} > {data1ImmWidth}");
                         
-                        operandType = isByte ? OperandType.DerefByteSegRegPlusSImm : OperandType.DerefWordSegRegPlusSImm;
-                        data2 = (short)(data2 * -sign); // Negative sign because we SUB for sign purposes
+                        operandType = isByte ? OperandType.DerefBytePgRegPlusSImm : OperandType.DerefWordPgRegPlusSImm;
+                        immValue = (short)(immValue * -sign); // Negative sign because we SUB for sign purposes
                     }
                     else
                     {
-                        // [SEG:REG]
-                        operandType = isByte ? OperandType.DerefByteSegReg : OperandType.DerefWordSegReg;
-                        data2 = 0;
+                        // [PG:REG]
+                        operandType = isByte ? OperandType.DerefBytePgReg : OperandType.DerefWordPgReg;
+                        immValue = 0;
                     }
 
-                    return new Operand(operandType, data1, data2);
+                    return new Operand(operandType, regIndex, immValue, fixup);
                 }
 
-                // [SEG:uIMM16]
+                // [PG:uIMM]
                 int colonIdx = operand.IndexOf(':');
-                var segOperand = operand[1..colonIdx];
+                var pagOperand = operand[1..colonIdx];
                 var immOperand = operand[(colonIdx + 1)..^1];
-                data1 = ParseSegmentIndex(segOperand, isByte);
+                regIndex = ParsePageIndex(pagOperand, isByte);
 
-                if (data1 == -1)
-                    throw new AssemblyException(line, $"Illegal Addressing Mode for SEG:REG '{operand}'");
+                if (regIndex == -1)
+                    throw new AssemblyException(line, $"Illegal Addressing Mode for PG:REG '{operand}'");
 
-                if (TryParseImm(immOperand, operandIdx, out _, out data2))
-                    return new Operand(OperandType.DerefSegUImm16, data1, data2);
+                if (TryParseImm(immOperand, out immValue, out fixup))
+                {
+                    var operandType = isByte ? OperandType.DerefBytePgUImm : OperandType.DerefWordPgUImm;
+                    return new Operand(operandType, regIndex, immValue, fixup);
+                }
             }
 
             throw new AssemblyException(line, $"Illegal operand '{operand}'");
@@ -455,46 +468,43 @@
 
         private readonly static string[] Registers =
         {
-            "R0", "R1", "R2", "R3", "SP", "SS", "CS", "DS",
-            "R0H", "R0L", "R1H", "R1L", "R2H", "R2L", "R3H", "R3L"
+            "R0", "R1", "R2", "R3", "R4", "R5", "R6", "R7",
+            "SP", "SG", "CG", "DG", "TG", "R0L", "R0H", "R1L"
         };
         private static short ParseRegisterIndex(string registerName)
         {
             return (short)Array.IndexOf(Registers, registerName);
         }
 
-        private readonly static string[] SegRegs =
+        private readonly static string[] PgRegs =
         {
-            "DS:R0", "DS:R1", "DS:R2", "DS:R3", "SS:SP", "SS:R1", "CS:R2", "DS:R3",
-            "SS:R0", "CS:R0", "0XE000:R1", "0XC000:R1", "0X8000:R2", "0X4000:R2", "0X2000:R3", "0X0000:R3"
+            "DG:R0", "DG:R1", "DG:R2", "DG:R3", "DG:R4", "SG:R5", "TG:R6", "CG:R7",
+            "SG:SP", "SG:R1", "0XE000:R5", "0XC000:R5", "0X8000:R6", "0X4000:R6", "0X2000:R7", "0X0000:R7"
         };
-        private static void ParseSegRegIndex(string registerName, out short idx, out int width)
+        private static short ParsePgRegIndex(string registerName)
         {
-            idx = (short)Array.IndexOf(SegRegs, registerName);
-            width = SelectOperandWidth(idx);
+            return (short)Array.IndexOf(PgRegs, registerName);
         }
 
-        private readonly static string[] ByteAddressingSegments =
+        private readonly static string[] ByteAddressingPages =
         {
-            "??", "??", "??", "??", "SS", "SS", "CS", "DS",
+            "??", "??", "??", "??", "DG", "DG", "TG", "CG",
             "??", "??", "??", "??", "??", "??", "??", "??"
         };
-        private readonly static string[] WordAddressingSegments =
+        private readonly static string[] WordAddressingPages =
         {
-            "DS", "DS", "DS", "DS", "??", "??", "??", "??",
-            "SS", "CS", "0XE000", "0XC000", "0X8000", "0X4000", "0X2000", "0X0000"
+            "DG", "DG", "DG", "DG", "??", "??", "??", "??",
+            "SG", "SG", "0XE000", "0XC000", "0X8000", "0X4000", "0X2000", "0X0000"
         };
-        private static short ParseSegmentIndex(string registerName, bool isByte)
+        private static short ParsePageIndex(string registerName, bool isByte)
         {
             return isByte
-                ? (short)Array.IndexOf(ByteAddressingSegments, registerName)
-                : (short)Array.IndexOf(WordAddressingSegments, registerName);
+                ? (short)Array.IndexOf(ByteAddressingPages, registerName)
+                : (short)Array.IndexOf(WordAddressingPages, registerName);
         }
 
-        private static int SelectOperandWidth(int index) => (index & 0xC) == 0x4 ? 1 : 2;
-
         private readonly static char[] SignChars = { '+', '-' };
-        private bool TryParseImm(string value, int operandIdx, out int resultWidth, out short result)
+        private bool TryParseImm(string value, out short result, out RegisterFixup? fixup)
         {
             int sign = value[0] == '-' ? -1 : 1;
             if (value[0] is '+' or '-')
@@ -504,7 +514,7 @@
             {
                 var uResult = ushort.Parse(value);
                 result = (short)(uResult * sign);
-                resultWidth = (result & 0xFF00) == 0 ? 1 : 2;
+                fixup = null;
                 return true;
             }
 
@@ -513,7 +523,7 @@
             {
                 var uResult = (ushort)Convert.ToInt16(value[2..], 16);
                 result = (short)(uResult * sign);
-                resultWidth = (result & 0xFF00) == 0 ? 1 : 2;
+                fixup = null;
                 return true;
             }
 
@@ -525,25 +535,24 @@
                 if (labels.TryGetValue(value, out result))
                 {
                     result += (short)origin;
-                    resultWidth = 2; // TODO Wrong??
+                    fixup = null;
                     return true;
                 }
 
-                void Fixup(long x) => fixups.Add(x, value);
-                if (operandIdx == 0)
-                    resolveFixup1 = Fixup;
-                else if (operandIdx == 1)
-                    resolveFixup2 = Fixup;
-                else if (operandIdx != -1)
-                    throw new ArgumentOutOfRangeException(nameof(operandIdx), operandIdx, "Must be 0 or 1");
+                fixup = (position, immIndex, operand, operandFormat) =>
+                {
+                    fixups.Add(new Fixup(value, position, immIndex, IsNegImmRefOperand(operand), operandFormat));
+                };
                 
+                // TODO This forces unresolved lookups to use the largest instruction encoding
+                //      it would be nice if there was some way to rewrite the encoding if it could
+                //      be fit into a smaller encoding
                 result = -1;
-                resultWidth = 0; // TODO Wrong??
                 return true;
             }
 
             result = 0;
-            resultWidth = 0;
+            fixup = null;
             return false;
         }
 
@@ -554,12 +563,91 @@
                 || (ch >= 'a' && ch <= 'f');
         }
 
-        private sealed record Operand(OperandType Type, short Data1 = 0, short Data2 = 0);
+        private static bool IsRegRefOperand(Operand? operand)
+        {
+            return operand != null && operand.Type
+                is OperandType.Reg
+                or OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm
+                or OperandType.DerefSizePgReg or OperandType.DerefBytePgReg or OperandType.DerefWordPgReg
+                or OperandType.DerefSizePgUImm or OperandType.DerefBytePgUImm or OperandType.DerefWordPgUImm;
+        }
+
+        private static bool IsImmRefOperand(Operand? operand)
+        {
+            return operand != null && operand.Type
+                is OperandType.Imm
+                or OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm
+                or OperandType.DerefSizePgUImm or OperandType.DerefBytePgUImm or OperandType.DerefWordPgUImm;
+        }
+
+        private static bool IsNegImmRefOperand(Operand? operand)
+        {
+            return operand != null && operand.Type
+                is OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm;
+        }
+
+        private static OperandType ToGenericType(OperandType type)
+        {
+            return type switch
+            {
+                OperandType.None => OperandType.None,
+                OperandType.Reg => OperandType.Reg,
+                OperandType.Imm => OperandType.Imm,
+                OperandType.DerefSizePgRegPlusSImm => OperandType.DerefSizePgRegPlusSImm,
+                OperandType.DerefSizePgReg => OperandType.DerefSizePgReg,
+                OperandType.DerefSizePgUImm => OperandType.DerefSizePgUImm,
+                OperandType.DerefBytePgRegPlusSImm => OperandType.DerefSizePgRegPlusSImm,
+                OperandType.DerefWordPgRegPlusSImm => OperandType.DerefSizePgRegPlusSImm,
+                OperandType.DerefBytePgReg => OperandType.DerefSizePgReg,
+                OperandType.DerefWordPgReg => OperandType.DerefSizePgReg,
+                OperandType.DerefBytePgUImm => OperandType.DerefSizePgUImm,
+                OperandType.DerefWordPgUImm => OperandType.DerefSizePgUImm,
+                _ => throw new ArgumentOutOfRangeException(nameof(type), type, "Unknown Type")
+            };
+        }
+
+        private static int GetImmSizeBits(short value)
+        {
+            if (value == 0)
+                return 0;
+
+            return BitOperations.Log2((uint)(value & 0xFFFF)) + 1;
+        }
+
+        private sealed record Operand(
+            OperandType Type,
+            short RegIndex = 0,
+            short ImmValue = 0,
+            RegisterFixup? Fixup = null
+        );
+
+        private sealed record Fixup(string Label, long Position, int ImmIndex, bool IsNegative, Microcode.OperandFormat Format);
+
+        private delegate void RegisterFixup(long position, int immIndex, Operand? operand, Microcode.OperandFormat format);
 
         private enum OutputFormat
         {
             Bin,
             Exe
+        }
+    }
+
+    internal static class BitArrayUtility
+    {
+        public static void Write(this BitArray array, int offset, int length, int value)
+        {
+            for (int i = 0; i < length; ++i)
+            {
+                array.Set(
+                    array.Length - 1 - offset - i,
+                    (value & (1 << (length - 1 - i))) != 0
+                );
+            }
+        }
+
+        public static void Write(this BitArray array, int offset, bool value)
+        {
+            array.Set(array.Length - 1 - offset, value);
         }
     }
 }
