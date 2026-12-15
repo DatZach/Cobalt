@@ -1,11 +1,12 @@
-﻿using System.Text;
-using Compiler.Ast;
+﻿using Compiler.Ast;
 using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Interpreter;
 using Compiler.Lexer;
+using Newtonsoft.Json.Linq;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
+using System.Text;
 using Message = Compiler.Ast.Message;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
@@ -312,22 +313,64 @@ namespace Compiler.Server.Debug.Services
             if (vm == null)
                 return Array.Empty<Variable>();
 
+            var dives = new Stack<(int Index, CodeGeneration.Artifacts.Variable Value)>();
+            var variablesReference = 1;
+
             var result = new List<Variable>();
             var frame = vm.Stack.Peek();
 
-            result.AddRange(frame.Arguments.Where(x => x != null).Select(x => new Variable
+            foreach (var argument in frame.Arguments.Where(x => x != null))
             {
-                Name = x.Name,
-                Value = x.Value?.ToString() ?? "(null)",
-                Type = x.Type.ToString(),
-            }));
+                var referenceIndex = argument.Type == eCobType.Record ? variablesReference++ : -1;
+                if (referenceIndex != -1)
+                    dives.Push((referenceIndex, argument));
 
-            result.AddRange(frame.Locals.Where(x => x != null).Select(x => new Variable
+                result.Add(new Variable
+                {
+                    Name = argument.Name,
+                    Type = argument.Type.ToString(),
+                    Value = PrettyPrintValue(argument),
+                    VariablesReference = referenceIndex
+                });
+            }
+
+            foreach (var local in frame.Locals.Where(x => x != null))
             {
-                Name = frame.Function.Locals[IndexOf(frame.Locals, x)].Name,
-                Value = x.Value?.ToString() ?? "(null)",
-                Type = x.Type.ToString(),
-            }));
+                var referenceIndex = local.Type == eCobType.Record ? variablesReference++ : -1;
+                if (referenceIndex != -1)
+                    dives.Push((referenceIndex, local));
+
+                result.Add(new Variable
+                {
+                    Name = frame.Function.Locals[IndexOf(frame.Locals, local)].Name,
+                    Type = local.Type.ToString(),
+                    Value = PrettyPrintValue(local),
+                    VariablesReference = referenceIndex
+                });
+            }
+
+            while (dives.Count > 0)
+            {
+                var dive = dives.Pop();
+                for (var i = 0; i < dive.Value.RecordValue.Length; i++)
+                {
+                    var member = dive.Value.RecordValue[i];
+                    var memberMeta = dive.Value.Type.TagRecord!.FindField(i);
+
+                    var referenceIndex = member.Type == eCobType.Record ? variablesReference++ : -1;
+                    if (referenceIndex != -1)
+                        dives.Push((referenceIndex, member));
+
+                    result.Add(new Variable
+                    {
+                        Name = memberMeta.Name,
+                        Type = member.Type.ToString(),
+                        Value = PrettyPrintValue(member),
+                        VariablesReference = referenceIndex,
+                        IndexedVariables = dive.Index
+                    });
+                }
+            }
 
             return result;
 
@@ -340,6 +383,43 @@ namespace Compiler.Server.Debug.Services
                 }
 
                 return -1;
+            }
+
+            string PrettyPrintValue(CodeGeneration.Artifacts.Variable variable)
+            {
+                if (variable.Type.TagRecord != null && variable.Type.Name == "string")
+                    return '"' + Encoding.UTF8.GetString(variable.RecordValue[0].BufferValue).TrimEnd('\0') + '"';
+                else if (variable.Type.TagRecord != null)
+                {
+                    var record = variable.Type.TagRecord;
+                    var sb = new StringBuilder();
+                    //sb.Append(variable.Type.Name);
+                    sb.Append(record.Type == eRecordType.Tuple ? "( " : "{ ");
+                    
+                    for (var i = 0; i < variable.RecordValue.Length; ++i)
+                    {
+                        var member = variable.RecordValue[i];
+                        var memberMeta = record.FindField(i);
+                        if (sb.Length >= 20)
+                        {
+                            sb.Append("...");
+                            break;
+                        }
+
+                        sb.Append(memberMeta.Name);
+                        sb.Append(" = ");
+                        sb.Append(PrettyPrintValue(member));
+
+                        if (i < variable.RecordValue.Length)
+                            sb.Append(", ");
+                    }
+
+                    sb.Append(record.Type == eRecordType.Tuple ? " )" : " }");
+
+                    return sb.ToString();
+                }
+                else
+                    return variable.Value?.ToString() ?? "(null)";
             }
         }
 
