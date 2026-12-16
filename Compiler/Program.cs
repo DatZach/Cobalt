@@ -1,16 +1,15 @@
-﻿using System.Diagnostics;
-using System.IO.Pipelines;
-using System.IO.Pipes;
-using System.Net.NetworkInformation;
-using Compiler.Ast;
+﻿using Compiler.Ast;
+using Compiler.Ast.Expressions;
 using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Interpreter;
 using Compiler.Lexer;
-using Compiler.Server;
 using Compiler.Server.Debug;
 using Compiler.Server.Language;
 using Nerdbank.Streams;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Reflection;
 using PipeOptions = System.IO.Pipes.PipeOptions;
 
 namespace Compiler
@@ -79,7 +78,8 @@ namespace Compiler
                 var source = PreambleSource + FileSystem.ReadAllText(Config.EntrySourceFilePath);
                 var tokens = Tokenizer.Tokenize(source, Config.EntrySourceFilePath, messages);
                 var ast = Parser.Parse(tokens, messages);
-                artifact = CodeGeneration.Compiler.Compile(ast, messages);
+                var compiler = CodeGeneration.Compiler.Compile(ast, messages);
+                artifact = compiler.Artifact;
             }
             catch (FatalParserException ex)
             {
@@ -178,7 +178,80 @@ namespace Compiler
 
         private static void DoREPL()
         {
+            RuntimeConfig.PrintHeader();
+            Console.WriteLine();
 
+            var messages = new MessageCollection();
+            
+            string source;
+            IReadOnlyList<Token> tokens;
+            ScriptExpression ast;
+
+            source = PreambleSource + "\r\n=> function() { }";
+            tokens = Tokenizer.Tokenize(source, "<stdin>", messages);
+            ast = Parser.Parse(tokens, messages);
+            var compiler = CodeGeneration.Compiler.Compile(ast, messages);
+            var artifact = compiler.Artifact;
+
+            using var vm = new VirtualMachine(artifact);
+            vm.Push(artifact.EntryFunction, new List<Variable>(), null);
+
+            while (true)
+            {
+                Console.Write(">>> ");
+                var line = Console.ReadLine()?.Trim();
+                if (string.IsNullOrEmpty(line) || line == "exit")
+                    break;
+
+                messages = new MessageCollection();
+                try
+                {
+                    if (line.StartsWith("var") || line.StartsWith("function")) // TODO All keywords...
+                        source = line;
+                    else
+                        source = "=> " + line;
+
+                    tokens = Tokenizer.Tokenize(source, "<stdin>", messages);
+                    ast = Parser.Parse(tokens, messages);
+                    var jitFunction = compiler.CompileAddendum(artifact.EntryFunction, ast);
+
+                    if (messages.Count > 0)
+                    {
+                        messages.Print();
+
+                        if (messages.HasErrors)
+                        {
+                            messages.Clear();
+                            continue;
+                        }
+                    }
+
+                    Variable? result = null;
+                    try
+                    {
+                        result = vm.ExecuteREPL(artifact, jitFunction);
+                    }
+                    catch (InvalidOperationException ex)
+                    {
+                        Console.ForegroundColor = ConsoleColor.Red;
+                        Console.Write("PANIC! ");
+                        Console.ForegroundColor = ConsoleColor.Gray;
+                        Console.WriteLine(ex.Message);
+                    }
+
+                    if (result == null)
+                        continue;
+
+                    Console.WriteLine(result.ToValueString());
+                }
+                //#if !DEBUG
+                catch (Exception ex)
+                {
+                    messages.Add(Message.UncaughtException1, Token.EndOfStream, Token.EndOfStream, ex.Message, ex.StackTrace);
+                    continue;
+                }
+                //#endif
+            }
         }
 
         private static void PrintCompilerState(Artifact artifact)
@@ -366,7 +439,17 @@ namespace Compiler
 
         public static void PrintHelp()
         {
-            Console.WriteLine("Cobalt [SourceFile] [--server]");
+            PrintHeader();
+            Console.WriteLine("\t[SourceFile] [--server]"); // TODO Improve
+        }
+
+        public static void PrintHeader()
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            var fvi = FileVersionInfo.GetVersionInfo(asm.Location);
+            var version = fvi.FileVersion;
+
+            Console.WriteLine($"Cobalt v{version}");
         }
     }
 

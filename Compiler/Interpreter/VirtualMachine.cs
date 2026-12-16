@@ -48,6 +48,32 @@ namespace Compiler.Interpreter
                  : null;
         }
 
+        // TODO ExecuteFunctionInFrame()
+        public Variable? ExecuteREPL(Artifact artifact, Function function)
+        {
+            var frame0 = Stack.Peek();
+            var frame1 = Push(
+                function,
+                frame0.Arguments,
+                Operand.R0
+            );
+
+            for (int i = 0; i < frame0.Arguments.Count; ++i)
+                frame1.Arguments[i] = frame0.Arguments[i];
+            for (int i = 0; i < frame0.Locals.Length; ++i)
+                frame1.Locals[i] = frame0.Locals[i];
+            for (int i = 0; i < frame0.Registers.Length; ++i)
+                frame1.Registers[i] = frame0.Registers[i];
+
+            int stackDepth = Stack.Count;
+            while (Stack.Count >= stackDepth)
+                Tick();
+
+            frame0.Locals = frame1.Locals; // TODO This is a bit hacky
+
+            return frame0.Registers[0];
+        }
+
         public Frame Push(Function function, IList<Variable> arguments, Operand? @return)
         {
             var frame = new Frame(function, arguments, @return);
@@ -731,7 +757,7 @@ namespace Compiler.Interpreter
 
             public IList<Variable> Arguments { get; }
 
-            public Variable[] Locals { get; }
+            public Variable[] Locals { get; set; /* HACK */ }
 
             public Variable[] Registers { get; }
 

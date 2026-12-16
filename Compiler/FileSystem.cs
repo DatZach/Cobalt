@@ -49,6 +49,8 @@ namespace Compiler
         {
             if (string.IsNullOrEmpty(path))
                 return "";
+            if (path == "<stdin>")
+                return ""; // TODO Not sure what to do here
 
             if (Cache.TryGetValue(path, out var contents))
                 return contents;

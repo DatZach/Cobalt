@@ -3,7 +3,6 @@ using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Interpreter;
 using Compiler.Lexer;
-using Newtonsoft.Json.Linq;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using System.Text;
@@ -20,6 +19,7 @@ namespace Compiler.Server.Debug.Services
         private int singleStepFrameDepth;
         private VirtualMachine? vm;
         private Artifact? artifact;
+        private CodeGeneration.Compiler? compiler;
 
         private readonly List<CobBreakpoint> breakpoints;
 
@@ -46,7 +46,8 @@ namespace Compiler.Server.Debug.Services
                     var source = Program.PreambleSource + FileSystem.ReadAllText(Program.Config.EntrySourceFilePath);
                     var tokens = Tokenizer.Tokenize(source, Program.Config.EntrySourceFilePath, messages);
                     var ast = Parser.Parse(tokens, messages);
-                    artifact = CodeGeneration.Compiler.Compile(ast, messages);
+                    compiler = CodeGeneration.Compiler.Compile(ast, messages);
+                    artifact = compiler.Artifact;
                 }
                 catch (FatalParserException ex)
                 {
@@ -327,9 +328,9 @@ namespace Compiler.Server.Debug.Services
 
                 result.Add(new Variable
                 {
-                    Name = argument.Name,
+                    Name = frame.Function.Parameters[IndexOf(frame.Arguments, argument)].Name,
                     Type = argument.Type.ToString(),
-                    Value = PrettyPrintValue(argument),
+                    Value = argument.ToValueString(),
                     VariablesReference = referenceIndex
                 });
             }
@@ -344,7 +345,7 @@ namespace Compiler.Server.Debug.Services
                 {
                     Name = frame.Function.Locals[IndexOf(frame.Locals, local)].Name,
                     Type = local.Type.ToString(),
-                    Value = PrettyPrintValue(local),
+                    Value = local.ToValueString(),
                     VariablesReference = referenceIndex
                 });
             }
@@ -365,7 +366,7 @@ namespace Compiler.Server.Debug.Services
                     {
                         Name = memberMeta.Name,
                         Type = member.Type.ToString(),
-                        Value = PrettyPrintValue(member),
+                        Value = member.ToValueString(),
                         VariablesReference = referenceIndex,
                         IndexedVariables = dive.Index
                     });
@@ -374,7 +375,7 @@ namespace Compiler.Server.Debug.Services
 
             return result;
 
-            int IndexOf(IReadOnlyList<CodeGeneration.Artifacts.Variable> list, CodeGeneration.Artifacts.Variable value)
+            int IndexOf(IList<CodeGeneration.Artifacts.Variable> list, CodeGeneration.Artifacts.Variable value)
             {
                 for (int i = 0; i < list.Count; ++i)
                 {
@@ -384,61 +385,60 @@ namespace Compiler.Server.Debug.Services
 
                 return -1;
             }
-
-            string PrettyPrintValue(CodeGeneration.Artifacts.Variable variable)
-            {
-                if (variable.Type.TagRecord != null && variable.Type.Name == "string")
-                    return '"' + Encoding.UTF8.GetString(variable.RecordValue[0].BufferValue).TrimEnd('\0') + '"';
-                else if (variable.Type.TagRecord != null)
-                {
-                    var record = variable.Type.TagRecord;
-                    var sb = new StringBuilder();
-                    //sb.Append(variable.Type.Name);
-                    sb.Append(record.Type == eRecordType.Tuple ? "( " : "{ ");
-                    
-                    for (var i = 0; i < variable.RecordValue.Length; ++i)
-                    {
-                        var member = variable.RecordValue[i];
-                        var memberMeta = record.FindField(i);
-                        if (sb.Length >= 20)
-                        {
-                            sb.Append("...");
-                            break;
-                        }
-
-                        sb.Append(memberMeta.Name);
-                        sb.Append(" = ");
-                        sb.Append(PrettyPrintValue(member));
-
-                        if (i < variable.RecordValue.Length)
-                            sb.Append(", ");
-                    }
-
-                    sb.Append(record.Type == eRecordType.Tuple ? " )" : " }");
-
-                    return sb.ToString();
-                }
-                else
-                    return variable.Value?.ToString() ?? "(null)";
-            }
         }
 
-        public CodeGeneration.Artifacts.Variable? Evaluate(string expression)
+        // TODO Perhaps only permit REPL evaluation if the source is from the REPL prompt
+        public CodeGeneration.Artifacts.Variable? Evaluate(string expression, int frameId)
         {
-            // TODO Support frameID
-            if (vm == null)
+            if (vm == null || artifact == null)
                 return null;
 
             if (long.TryParse(expression, out var longValue))
                 return new CodeGeneration.Artifacts.Variable("$imm", CobType.Int, longValue);
 
             int idx;
-            var frame = vm.Stack.Peek();
+            var frame = vm.Stack.Skip(frameId).FirstOrDefault();//.Peek();
+            if (frame == null)
+                return null;
+
             if ((idx = IndexOf(frame.Function.Parameters, expression)) != -1)
                 return frame.Arguments[idx];
 
             if ((idx = IndexOf(frame.Function.Locals, expression)) != -1)
                 return frame.Locals[idx];
+
+            if (compiler != null)
+            {
+                var messages = new MessageCollection();
+
+                Function? jitFunction;
+                try
+                {
+                    var tokens = Tokenizer.Tokenize("=> " + expression, "<stdin>", messages);
+                    var ast = Parser.Parse(tokens, messages);
+                    jitFunction = compiler.CompileAddendum(frame.Function, ast);
+                }
+                catch (FatalParserException ex)
+                {
+                    messages.Add(Message.UncaughtException0, Token.EndOfStream, Token.EndOfStream, ex.Message);
+                    jitFunction = null;
+                }
+                catch (Exception ex)
+                {
+                    messages.Add(Message.UncaughtException1, Token.EndOfStream, Token.EndOfStream, ex.Message, ex.StackTrace);
+                    jitFunction = null;
+                }
+
+                if (jitFunction == null || messages.HasErrors)
+                {
+                    //messages.Print();
+                    //SendOutput(OutputEventCategory.StandardError, "COMPILE ERRORS");
+                    return null;
+                }
+
+                var result = vm.ExecuteREPL(artifact, jitFunction);
+                return result;
+            }
 
             return null;
 
@@ -517,8 +517,8 @@ namespace Compiler.Server.Debug.Services
                     var k = value.IndexOf('}', i + 1);
                     if (k == -1) break;
                     var expression = value.Substring(i + 1, k - i - 1);
-                    var result = Evaluate(expression);
-                    sb.Append(result?.Value ?? "(null)");
+                    var result = Evaluate(expression, 0);
+                    sb.Append(result?.ToValueString() ?? "(null)");
 
                     j = k + 1;
                     i = k;
@@ -539,7 +539,7 @@ namespace Compiler.Server.Debug.Services
         }
 
         private sealed record CobBreakpoint(
-           DebuggerService Debugger,
+            DebuggerService Debugger,
             string Path,
             int Line,
             int? Column,
@@ -559,7 +559,7 @@ namespace Compiler.Server.Debug.Services
                     return false;
 
                 if (Condition != null)
-                    return Debugger.Evaluate(Condition)?.Value is long and 1;
+                    return Debugger.Evaluate(Condition, 0)?.Value is long and 1;
 
                 return true;
             }

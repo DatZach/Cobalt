@@ -15,7 +15,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<EvaluateResponse> Handle(EvaluateArguments request, CancellationToken cancellationToken)
         {
-            var result = debuggerService.Evaluate(request.Expression);
+            var result = debuggerService.Evaluate(request.Expression, (int)request.FrameId.GetValueOrDefault(0));
 
             long variablesReference;
             if (result != null && result.Type == eCobType.Record)
@@ -28,7 +28,7 @@ namespace Compiler.Server.Debug.Handlers
 
             return Task.FromResult(new EvaluateResponse
             {
-                Result = result?.Value?.ToString() ?? "(null)",
+                Result = result?.ToValueString() ?? "(null)",
                 Type = result?.Type.ToString(),
                 VariablesReference = variablesReference
             });

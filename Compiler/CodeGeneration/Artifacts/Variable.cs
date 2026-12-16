@@ -1,5 +1,6 @@
 ﻿using System.Buffers;
 using System.Diagnostics;
+using System.Text;
 using Compiler.Ast.Expressions;
 using Compiler.Lexer;
 
@@ -133,9 +134,45 @@ namespace Compiler.CodeGeneration.Artifacts
             return null; // TODO Exception?
         }
 
+        public string ToValueString()
+        {
+            if (Type.TagRecord != null && Type.Name == "string")
+                return '"' + Encoding.UTF8.GetString(RecordValue[0].BufferValue).TrimEnd('\0') + '"';
+            else if (Type.TagRecord != null)
+            {
+                var record = Type.TagRecord;
+                var sb = new StringBuilder();
+                sb.Append(record.Type == eRecordType.Tuple ? "( " : "{ ");
+                    
+                for (var i = 0; i < RecordValue.Length; ++i)
+                {
+                    var member = RecordValue[i];
+                    var memberMeta = record.FindField(i);
+                    if (sb.Length >= 20)
+                    {
+                        sb.Append("...");
+                        break;
+                    }
+
+                    sb.Append(memberMeta.Name);
+                    sb.Append(" = ");
+                    sb.Append(member.ToValueString());
+
+                    if (i < RecordValue.Length)
+                        sb.Append(", ");
+                }
+
+                sb.Append(record.Type == eRecordType.Tuple ? " )" : " }");
+
+                return sb.ToString();
+            }
+            else
+                return Value?.ToString() ?? "(null)";
+        }
+
         public override string ToString()
         {
-            var value = Value?.ToString() ?? "(null)";
+            var value = ToValueString();
             return $"{Name,-25}{Type} = {value}";
         }
 
