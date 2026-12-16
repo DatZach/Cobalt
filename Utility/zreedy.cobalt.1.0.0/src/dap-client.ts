@@ -18,20 +18,23 @@ export async function activate(context: vscode.ExtensionContext) {
 		vscode.commands.registerCommand(
             'extension.cobalt-debug.debugEditorContents',
             (resource: vscode.Uri) => launchDebugger(resource, true)
-        )
-	);
+        ),
 
-	context.subscriptions.push(
         vscode.debug.registerDebugConfigurationProvider(
             'cobalt',
             new CobaltDebugConfigurationProvider()
+        ),
+        
+        vscode.debug.registerDebugAdapterDescriptorFactory(
+            'cobalt',
+            new CobaltDebugAdapterDescriptorFactory()
+        ),
+
+        vscode.debug.registerDebugAdapterTrackerFactory(
+            'cobalt',
+            new CobaltDebugAdapterTrackerFactory()
         )
     );
-
-	context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory(
-        'cobalt',
-        new CobaltDebugAdapterFactory()
-    ));
 }
 
 export function deactivate(): Thenable<void> | undefined {
@@ -83,7 +86,7 @@ class CobaltDebugConfigurationProvider implements vscode.DebugConfigurationProvi
 	}
 }
 
-class CobaltDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory {
+class CobaltDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescriptorFactory {
     private server?: process.ChildProcess;
     private stdout?: vscode.Terminal;
 
@@ -142,5 +145,21 @@ class CobaltDebugAdapterFactory implements vscode.DebugAdapterDescriptorFactory 
 
     dispose() {
         this.server?.kill();
+    }
+}
+
+class CobaltDebugAdapterTrackerFactory implements vscode.DebugAdapterTrackerFactory {
+    createDebugAdapterTracker(session: vscode.DebugSession): ProviderResult<vscode.DebugAdapterTracker> {
+        return new CobaltDebugAdapterTracker();
+    }
+}
+
+class CobaltDebugAdapterTracker implements vscode.DebugAdapterTracker {
+    onDidSendMessage(message: any): void {
+        // HACK OmniSharp does not expose this field so we must tell vscode that the server
+        //      is in fact sending ANSI output to the Debug Console
+        if (message.command === 'initialize' && message.type === 'response') {
+            message.body.supportsANSIStyling = true;
+        }
     }
 }

@@ -39,9 +39,7 @@ const path = __importStar(require("path"));
 const vscode = __importStar(require("vscode"));
 const process = __importStar(require("child_process"));
 async function activate(context) {
-    context.subscriptions.push(vscode.commands.registerCommand('extension.cobalt-debug.runEditorContents', (resource) => launchDebugger(resource, false)), vscode.commands.registerCommand('extension.cobalt-debug.debugEditorContents', (resource) => launchDebugger(resource, true)));
-    context.subscriptions.push(vscode.debug.registerDebugConfigurationProvider('cobalt', new CobaltDebugConfigurationProvider()));
-    context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('cobalt', new CobaltDebugAdapterFactory()));
+    context.subscriptions.push(vscode.commands.registerCommand('extension.cobalt-debug.runEditorContents', (resource) => launchDebugger(resource, false)), vscode.commands.registerCommand('extension.cobalt-debug.debugEditorContents', (resource) => launchDebugger(resource, true)), vscode.debug.registerDebugConfigurationProvider('cobalt', new CobaltDebugConfigurationProvider()), vscode.debug.registerDebugAdapterDescriptorFactory('cobalt', new CobaltDebugAdapterDescriptorFactory()), vscode.debug.registerDebugAdapterTrackerFactory('cobalt', new CobaltDebugAdapterTrackerFactory()));
 }
 function deactivate() {
     return undefined;
@@ -82,7 +80,7 @@ class CobaltDebugConfigurationProvider {
         return config;
     }
 }
-class CobaltDebugAdapterFactory {
+class CobaltDebugAdapterDescriptorFactory {
     server;
     stdout;
     async createDebugAdapterDescriptor(_session) {
@@ -131,6 +129,20 @@ class CobaltDebugAdapterFactory {
     }
     dispose() {
         this.server?.kill();
+    }
+}
+class CobaltDebugAdapterTrackerFactory {
+    createDebugAdapterTracker(session) {
+        return new CobaltDebugAdapterTracker();
+    }
+}
+class CobaltDebugAdapterTracker {
+    onDidSendMessage(message) {
+        // HACK OmniSharp does not expose this field so we must tell vscode that the server
+        //      is in fact sending ANSI output to the Debug Console
+        if (message.command === 'initialize' && message.type === 'response') {
+            message.body.supportsANSIStyling = true;
+        }
     }
 }
 //# sourceMappingURL=dap-client.js.map

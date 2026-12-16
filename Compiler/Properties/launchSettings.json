@@ -1,7 +1,8 @@
 {
   "profiles": {
     "Compiler": {
-      "commandName": "Project"
+      "commandName": "Project",
+      "commandLineArgs": "C:\\Temp\\CobaltPlayground\\corn.cob --debug=eb925160-12d5-485a-8b99-888865cb4ac3"
     }
   }
 }

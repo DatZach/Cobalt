@@ -2929,7 +2929,7 @@ namespace Compiler.CodeGeneration
             for (var phase = ForwardDeclaration.DeclPhase.Begin;
                  phase < ForwardDeclaration.DeclPhase.Complete;
                  ++phase
-                ) {
+            ) {
                 var pass0 = new ForwardDeclaration(phase, this, messages);
 
                 ast.Accept(pass0);
@@ -2939,6 +2939,7 @@ namespace Compiler.CodeGeneration
             contextStack.Push(RootModule.InitializerFunction);
             contextStack.Push(jitFunction);
             var storage = ast.Expressions[0].Accept(this);
+            contextStack.Clear();
 
             if (storage != null && storage.Operand != Operand.None)
                 jitFunction.Body.Emit(Opcode.Return, storage.Operand);

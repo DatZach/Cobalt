@@ -33,8 +33,8 @@ namespace Compiler.Interpreter
         public static Variable? ExecuteFunction(Artifact artifact, Function function, IList<Variable>? arguments = null)
         {
             using var vm = new VirtualMachine(artifact);
-            var frame = vm.Push(function, Array.Empty<Variable>(), null);
-            vm.Push(
+            var frame = vm.PushFrame(function, Array.Empty<Variable>(), null);
+            vm.PushFrame(
                 function,
                 arguments ?? Array.Empty<Variable>(),
                 Operand.R0
@@ -43,16 +43,19 @@ namespace Compiler.Interpreter
             while (vm.Stack.Count > 0)
                 vm.Tick();
 
+            vm.PopFrame();
+
             return function.ReturnType != CobType.None
                  ? frame.Registers[0]
                  : null;
         }
 
-        // TODO ExecuteFunctionInFrame()
-        public Variable? ExecuteREPL(Artifact artifact, Function function)
+        public Variable? ExecuteFunctionInFrame(Function function)
         {
-            var frame0 = Stack.Peek();
-            var frame1 = Push(
+            int stackDepth = Stack.Count;
+
+            var frame0 = PeekFrame();
+            var frame1 = PushFrame(
                 function,
                 frame0.Arguments,
                 Operand.R0
@@ -65,19 +68,37 @@ namespace Compiler.Interpreter
             for (int i = 0; i < frame0.Registers.Length; ++i)
                 frame1.Registers[i] = frame0.Registers[i];
 
-            int stackDepth = Stack.Count;
-            while (Stack.Count >= stackDepth)
-                Tick();
+            try
+            {
+                while (Stack.Count > stackDepth)
+                    Tick();
+            }
+            finally
+            {
+                // Restore stack frame, even if we're unwinding a native/VM exception
 
-            frame0.Locals = frame1.Locals; // TODO This is a bit hacky
+                frame0.Locals = frame1.Locals; // TODO This is a bit hacky
+
+                while (Stack.Count > stackDepth)
+                    PopFrame();
+            }
 
             return frame0.Registers[0];
         }
 
-        public Frame Push(Function function, IList<Variable> arguments, Operand? @return)
+        public Frame PeekFrame() => stack.Peek();
+
+        public Frame PushFrame(Function function, IList<Variable> arguments, Operand? @return)
         {
             var frame = new Frame(function, arguments, @return);
             stack.Push(frame);
+            return frame;
+        }
+
+        public Frame PopFrame()
+        {
+            var frame = stack.Peek();
+            stack.Pop();
             return frame;
         }
 
@@ -135,7 +156,7 @@ namespace Compiler.Interpreter
                         }
                         else
                         {
-                            Push(callee, calleeParameters, inst.B);
+                            PushFrame(callee, calleeParameters, inst.B);
                         }
 
                         break;

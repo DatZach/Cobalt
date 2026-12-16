@@ -62,14 +62,13 @@ namespace Compiler.Server.Debug.Services
 
                 if (artifact == null || artifact.EntryFunction == null)
                 {
-                    messages.Print();
-                    SendOutput(OutputEventCategory.StandardError, "COMPILE ERRORS");
+                    SendOutput(OutputEventCategory.StandardError, messages.ToString());
                     return;
                 }
 
                 vm = new VirtualMachine(artifact);
                 vm.OnExceptionOccurred += VirtualMachine_OnExceptionOccurred;
-                vm.Push(artifact.EntryFunction, new List<CodeGeneration.Artifacts.Variable>(), null);
+                vm.PushFrame(artifact.EntryFunction, new List<CodeGeneration.Artifacts.Variable>(), null);
 
                 Task.Factory.StartNew(Task_VirtualMachine);
             }
@@ -414,7 +413,9 @@ namespace Compiler.Server.Debug.Services
                 Function? jitFunction;
                 try
                 {
-                    var tokens = Tokenizer.Tokenize("=> " + expression, "<stdin>", messages);
+                    var source = "=> " + expression;
+                    FileSystem.OpenDocument("<debug-evaluate>", source);
+                    var tokens = Tokenizer.Tokenize(source, "<debug-evaluate>", messages);
                     var ast = Parser.Parse(tokens, messages);
                     jitFunction = compiler.CompileAddendum(frame.Function, ast);
                 }
@@ -432,11 +433,12 @@ namespace Compiler.Server.Debug.Services
                 if (jitFunction == null || messages.HasErrors)
                 {
                     //messages.Print();
-                    //SendOutput(OutputEventCategory.StandardError, "COMPILE ERRORS");
+                    //SendOutput(OutputEventCategory.StandardError, messages.ToString());
+                    throw new Exception(messages.ToString());
                     return null;
                 }
 
-                var result = vm.ExecuteREPL(artifact, jitFunction);
+                var result = vm.ExecuteFunctionInFrame(jitFunction);
                 return result;
             }
 

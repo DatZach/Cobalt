@@ -49,8 +49,6 @@ namespace Compiler
         {
             if (string.IsNullOrEmpty(path))
                 return "";
-            if (path == "<stdin>")
-                return ""; // TODO Not sure what to do here
 
             if (Cache.TryGetValue(path, out var contents))
                 return contents;
@@ -78,6 +76,7 @@ namespace Compiler
             while (i < content.Length)
             {
                 int j = content.IndexOf('\n', i);
+                if (j == -1) j = content.Length;
 
                 if (idx == lineIndex)
                     return content.Substring(i, j - i);
