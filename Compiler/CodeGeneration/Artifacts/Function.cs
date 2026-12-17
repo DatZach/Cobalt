@@ -62,7 +62,8 @@ namespace Compiler.CodeGeneration.Artifacts
         public bool ResolveSourceCodeRangeForIP(
             int ip,
             out int startLine, out int startColumn,
-            out int? endLine, out int? endColumn
+            out int? endLine, out int? endColumn,
+            out string? filename
         ) {
             Token? startToken = null, endToken = null;
             for (int i = ip; startToken == null && i >= 0; --i)
@@ -77,6 +78,7 @@ namespace Compiler.CodeGeneration.Artifacts
                 startColumn = -1;
                 endLine = null;
                 endColumn = null;
+                filename = null;
                 return false;
             }
             else
@@ -98,6 +100,8 @@ namespace Compiler.CodeGeneration.Artifacts
                     endLine = endToken.Line - preambleLines;
                     endColumn = endToken.Column + endToken.Value.Length + 1;
                 }
+
+                filename = startToken.Filename;
 
                 return true;
             }

@@ -14,7 +14,7 @@ namespace Compiler.Interpreter
         public delegate void OnExceptionOccurredDelegate(string errorName, string stackTrace, Exception? nativeException);
         public event OnExceptionOccurredDelegate OnExceptionOccurred;
 
-        public Stack<Frame> Stack => stack; // TODO IReadOnlyCollection
+        public IReadOnlyCollection<Frame> Stack => stack;
 
         private Function? userPanicCallback;
 
@@ -30,31 +30,38 @@ namespace Compiler.Interpreter
             stack = new Stack<Frame>();
         }
 
-        public static Variable? ExecuteFunction(Artifact artifact, Function function, IList<Variable>? arguments = null)
+        // TODO Perhaps merge with below and use a flag parameter `inCurrentFrame`?
+        public Variable? ExecuteFunction(Function function, IList<Variable>? arguments = null)
         {
-            using var vm = new VirtualMachine(artifact);
-            var frame = vm.PushFrame(function, Array.Empty<Variable>(), null);
-            vm.PushFrame(
-                function,
-                arguments ?? Array.Empty<Variable>(),
-                Operand.R0
-            );
-            
-            while (vm.Stack.Count > 0)
-                vm.Tick();
+            int stackDepth = stack.Count;
 
-            vm.PopFrame();
+            try
+            {
+                PushFrame(
+                    function,
+                    arguments ?? Array.Empty<Variable>(),
+                    Operand.R0
+                );
+
+                while (stack.Count > stackDepth)
+                    Tick();
+            }
+            finally
+            {
+                while (stack.Count > stackDepth)
+                    PopFrame();
+            }
 
             return function.ReturnType != CobType.None
-                 ? frame.Registers[0]
-                 : null;
+                ? PeekFrame()?.Registers[0]
+                : null;
         }
 
         public Variable? ExecuteFunctionInFrame(Function function)
         {
-            int stackDepth = Stack.Count;
+            int stackDepth = stack.Count;
 
-            var frame0 = PeekFrame();
+            var frame0 = PeekFrame() ?? throw new InvalidOperationException("No current frame to execute within");
             var frame1 = PushFrame(
                 function,
                 frame0.Arguments,
@@ -70,7 +77,7 @@ namespace Compiler.Interpreter
 
             try
             {
-                while (Stack.Count > stackDepth)
+                while (stack.Count > stackDepth)
                     Tick();
             }
             finally
@@ -79,14 +86,16 @@ namespace Compiler.Interpreter
 
                 frame0.Locals = frame1.Locals; // TODO This is a bit hacky
 
-                while (Stack.Count > stackDepth)
+                while (stack.Count > stackDepth)
                     PopFrame();
             }
 
-            return frame0.Registers[0];
+            return function.ReturnType != CobType.None
+                 ? frame0.Registers[0]
+                 : null;
         }
 
-        public Frame PeekFrame() => stack.Peek();
+        public Frame? PeekFrame(int offset = 0) => offset <= 0 ? stack.Peek() : stack.Skip(offset).FirstOrDefault();
 
         public Frame PushFrame(Function function, IList<Variable> arguments, Operand? @return)
         {
@@ -549,9 +558,6 @@ namespace Compiler.Interpreter
                 var sbStackTrace = new StringBuilder();
                 foreach (var frame in stack)
                 {
-                    // at function_name in Filename, Line
-                    // TODO Resolve debug symbol
-
                     // Full Name
                     var sbFullName = new StringBuilder();
                     IScopeContext? symbol = frame.Function;
@@ -570,8 +576,20 @@ namespace Compiler.Interpreter
 
                     var fullName = sbFullName.ToString();
 
-                    sbStackTrace.AppendLine($"  at {fullName} @ {frame.IP}"); // TODO @ is temporary, replace with line number
-                    
+                    sbStackTrace.Append($"  at {fullName}");
+
+                    if (frame.Function.ResolveSourceCodeRangeForIP(frame.IP, out var startLine, out var startColumn,
+                                                                             out _, out _, out var filename))
+                    {
+                        sbStackTrace.Append(" in ");
+                        sbStackTrace.Append(Path.GetFileName(filename));
+                        sbStackTrace.Append(", ");
+                        sbStackTrace.Append(startLine);
+                    }
+                    else
+                        sbStackTrace.Append($" @ {frame.IP}");
+
+                    sbStackTrace.AppendLine();
                 }
 
                 var stackTrace = sbStackTrace.ToString();
@@ -582,6 +600,17 @@ namespace Compiler.Interpreter
                     sbStackTrace.AppendLine(ex.StackTrace);
                 }
 
+                string errorName;
+                if (errorCode == -1)
+                    errorName = $"(VM EXCEPTION; {ex.Message})";
+                else
+                {
+                    errorName = artifact.Globals.FirstOrDefault(
+                        x => x.Type == eCobType.Error
+                          && x.IntValue == errorCode
+                    )?.Name ?? $"(UNKNOWN; {errorCode})";
+                }
+
                 if (userPanicCallback != null)
                 {
                     // USER HANDLER
@@ -589,12 +618,12 @@ namespace Compiler.Interpreter
                     try
                     {
                         userPanicCallback = null;
-                        throw new NotImplementedException();
-                        //ExecuteFunction(cb, new[]
-                        //{
-                        //    new Variable("code", CobType.Error, errorCode),
-                        //    Intrinsics.AllocateStringLiteral(stackTrace, null)
-                        //});
+
+                        ExecuteFunction(cb, new[]
+                        {
+                            new Variable("code", CobType.Error, errorCode),
+                            Intrinsics.AllocateStringLiteral(stackTrace, null)
+                        });
                     }
                     catch { /* Second Chance exception, fall through to default handler */ }
                     finally
@@ -605,23 +634,11 @@ namespace Compiler.Interpreter
                 else
                 {
                     // DEFAULT HANDLER
-                    string errorName;
-                    if (errorCode == -1)
-                        errorName = $"(VM EXCEPTION; {ex.Message})";
-                    else
-                    {
-                        errorName = artifact.Globals.FirstOrDefault(
-                            x => x.Type == eCobType.Error
-                              && x.IntValue == errorCode
-                        )?.Name ?? $"(UNKNOWN; {errorCode})";
-                    }
-
-                    Console.ForegroundColor = ConsoleColor.Red; Console.Write("Panic! ");
-                    Console.ForegroundColor = ConsoleColor.Gray; Console.WriteLine($"Unhandled '{errorName}' occurred.");
+                    Console.WriteLine($"\x1b[0;31mPanic!\x1b[0m Unhandled '{errorName}' occurred.");
                     Console.WriteLine(stackTrace);
-
-                    OnExceptionOccurred?.Invoke(errorName, stackTrace, ex);
                 }
+
+                OnExceptionOccurred.Invoke(errorName, stackTrace, ex);
 
                 // Unwind stack
                 throw new UnwindException(ex);

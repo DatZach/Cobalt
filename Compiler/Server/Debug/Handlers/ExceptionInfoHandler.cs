@@ -15,20 +15,20 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<ExceptionInfoResponse> Handle(ExceptionInfoArguments request, CancellationToken cancellationToken)
         {
-            return Task.FromResult(new ExceptionInfoResponse
+            if (debuggerService.LastError == null)
+                throw new InvalidOperationException();
+
+            var result = Task.FromResult(new ExceptionInfoResponse
             {
-                ExceptionId = "0", // TODO ???
-                Description = debuggerService.LastError_Name,
-                BreakMode = ExceptionBreakMode.Unhandled,
-                Details = new ExceptionDetails
-                {
-                    Message = debuggerService.LastError_NativeException?.Message ?? debuggerService.LastError_Name,
-                    TypeName = debuggerService.LastError_NativeException?.GetType().Name ?? debuggerService.LastError_Name,
-                    EvaluateName = "$error",
-                    FullTypeName = debuggerService.LastError_NativeException?.GetType().FullName ?? $"error.{debuggerService.LastError_Name}",
-                    StackTrace = debuggerService.LastError_StackTrace
-                }
+                ExceptionId = "", // TODO ???
+                Description = debuggerService.LastError.Message,
+                BreakMode = ExceptionBreakMode.UserUnhandled,
+                Details = debuggerService.LastError
             });
+
+            debuggerService.ClearException();
+
+            return result;
         }
     }
 
@@ -43,6 +43,12 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<SetExceptionBreakpointsResponse> Handle(SetExceptionBreakpointsArguments request, CancellationToken cancellationToken)
         {
+            var filters = new List<string>();
+            if (!request.Filters.Contains("$UncaughtErrors"))
+                filters.Add("*");
+
+            debuggerService.SetExceptionFilters(filters);
+
             return Task.FromResult(new SetExceptionBreakpointsResponse());
         }
     }

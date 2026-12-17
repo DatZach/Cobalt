@@ -123,7 +123,8 @@ namespace Compiler
 
                 try
                 {
-                    VirtualMachine.ExecuteFunction(artifact, artifact.EntryFunction);
+                    using var vm = new VirtualMachine(artifact);
+                    vm.ExecuteFunction(artifact.EntryFunction);
                 }
                 catch 
                 {

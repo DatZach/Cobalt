@@ -1,6 +1,7 @@
 ﻿using Compiler.Server.Debug.Services;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
+using OmniSharp.Extensions.DebugAdapter.Protocol.Server;
 
 namespace Compiler.Server.Debug.Handlers
 {
@@ -23,6 +24,7 @@ namespace Compiler.Server.Debug.Handlers
     internal sealed class TerminateHandler : TerminateHandlerBase
     {
         private readonly DebuggerService debuggerService;
+        private readonly IDebugAdapterServer debugServer;
 
         public TerminateHandler(DebuggerService debuggerService)
         {
@@ -32,6 +34,7 @@ namespace Compiler.Server.Debug.Handlers
         public override Task<TerminateResponse> Handle(TerminateArguments request, CancellationToken cancellationToken)
         {
             debuggerService.Stop();
+            
             return Task.FromResult(new TerminateResponse());
         }
     }
@@ -47,8 +50,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<RestartResponse> Handle(RestartArguments request, CancellationToken cancellationToken)
         {
-            debuggerService.Stop();
-            debuggerService.Start();
+            debuggerService.Restart();
             return Task.FromResult(new RestartResponse());
         }
     }
