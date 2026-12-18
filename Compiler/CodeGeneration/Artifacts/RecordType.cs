@@ -134,7 +134,7 @@ namespace Compiler.CodeGeneration.Artifacts
             return true;
         }
 
-        public Function AllocateConstructor(string? name, IReadOnlyList<Function.Parameter> parameters, bool isSignature, Token source)
+        public Function AllocateConstructor(string? name, IReadOnlyList<Function.Parameter> parameters, bool isSignature)
         {
             // TODO Not sure that this should be enforced
             if (Type != eRecordType.Struct)
@@ -142,7 +142,7 @@ namespace Compiler.CodeGeneration.Artifacts
 
             name ??= "$ctor";
             
-            var function = new Function(name, this, compiler, CallingConvention.ThisCall, isSignature, source);
+            var function = new Function(name, this, compiler, CallingConvention.ThisCall, isSignature);
             function.AllocateParameter("this", ThisType, false, null);
             foreach (var x in parameters)
                 function.AllocateParameter(x.Name, x.Type, x.IsSpread, x.DefaultValue);
@@ -161,7 +161,7 @@ namespace Compiler.CodeGeneration.Artifacts
             return constructors.FirstOrDefault(x => x.Name == name);
         }
 
-        public Function AllocateDestructor(string? name, IReadOnlyList<Function.Parameter> parameters, CobType returnType, bool isSignature, Token source)
+        public Function AllocateDestructor(string? name, IReadOnlyList<Function.Parameter> parameters, CobType returnType, bool isSignature)
         {
             // TODO Not sure that this should be enforced
             if (Type != eRecordType.Struct)
@@ -169,7 +169,7 @@ namespace Compiler.CodeGeneration.Artifacts
 
             name ??= "$dtor";
 
-            var function = new Function(name, this, compiler, CallingConvention.ThisCall, isSignature, source);
+            var function = new Function(name, this, compiler, CallingConvention.ThisCall, isSignature);
             function.AllocateParameter("this", ThisType, false, null);
             function.AttachReturnType(returnType);
             function.IsDestructor = true;
@@ -186,12 +186,9 @@ namespace Compiler.CodeGeneration.Artifacts
             return destructors.FirstOrDefault(x => x.Name == name);
         }
 
-        public Function AllocateFunction(
-            string name,
-            bool isSignature,
-            Token source
-        ) {
-            var function = new Function(name, this, compiler, CallingConvention.ThisCall, isSignature, source);
+        public Function AllocateFunction(string name, bool isSignature)
+        {
+            var function = new Function(name, this, compiler, CallingConvention.ThisCall, isSignature);
             function.AllocateParameter("this", ThisType, false, null);
 
             functions.Add(function);
@@ -234,19 +231,19 @@ namespace Compiler.CodeGeneration.Artifacts
             return globals.FirstOrDefault(x => x.Name == name);
         }
 
-        public Field AllocateField(string name, CobType type, bool isFinal, bool hasGetter, bool hasSetter, Token source)
+        public Field AllocateField(string name, CobType type, bool isFinal, bool hasGetter, bool hasSetter)
         {
             Function? getter, setter;
             if (hasGetter)
             {
-                getter = AllocateFunction($"{name}_get", false, source);
+                getter = AllocateFunction($"{name}_get", false);
                 getter.AttachReturnType(type);
             }
             else
                 getter = null;
             if (hasSetter)
             {
-                setter = AllocateFunction($"{name}_set", false, source);
+                setter = AllocateFunction($"{name}_set", false);
                 setter.AllocateParameter("value", type, false, null);
                 setter.AttachReturnType(type);
             }
@@ -290,13 +287,13 @@ namespace Compiler.CodeGeneration.Artifacts
             return uninitializedFields;
         }
 
-        public Indexer AllocateIndexer(CobType keyType, string keyIdent, CobType returnType, Token source)
+        public Indexer AllocateIndexer(CobType keyType, string keyIdent, CobType returnType)
         {
-            var getter = AllocateFunction("$Indexer_$get", false, source);
+            var getter = AllocateFunction("$Indexer_$get", false);
             getter.AllocateParameter(keyIdent, keyType, false, null);
             getter.AttachReturnType(returnType);
 
-            var setter = AllocateFunction("$Indexer_$set", false, source);
+            var setter = AllocateFunction("$Indexer_$set", false);
             setter.AllocateParameter(keyIdent, keyType, false, null);
             setter.AllocateParameter("value", returnType, false, null);
             setter.AttachReturnType(returnType);
@@ -383,7 +380,7 @@ namespace Compiler.CodeGeneration.Artifacts
                     y => new Function.Parameter(y.Name, y.Type.ToConcreteType(pendingBType), y.IsSpread)
                 ).ToList();
 
-                AllocateConstructor(x.Name, parameters, x.IsSignature, x.Source);
+                AllocateConstructor(x.Name, parameters, x.IsSignature);
             }
 
             foreach (var x in pendingSuperType.destructors)
@@ -393,7 +390,7 @@ namespace Compiler.CodeGeneration.Artifacts
                 ).ToList();
 
                 var returnType = x.ReturnType.ToConcreteType(pendingBType);
-                AllocateDestructor(x.Name, parameters, returnType, x.IsSignature, x.Source);
+                AllocateDestructor(x.Name, parameters, returnType, x.IsSignature);
             }
 
             foreach (var x in pendingSuperType.functions)
@@ -403,7 +400,7 @@ namespace Compiler.CodeGeneration.Artifacts
 
                 var returnType = x.ReturnType.ToConcreteType(pendingBType);
 
-                var function = AllocateFunction(x.Name, x.IsSignature, x.Source);
+                var function = AllocateFunction(x.Name, x.IsSignature);
                 foreach (var y in x.Parameters.Skip(1))
                     function.AllocateParameter(y.Name, y.Type.ToConcreteType(pendingBType), y.IsSpread, y.DefaultValue);
                 function.AttachReturnType(returnType);
@@ -412,7 +409,7 @@ namespace Compiler.CodeGeneration.Artifacts
             foreach (var x in pendingSuperType.fields)
             {
                 var fieldType = x.Type.ToConcreteType(pendingBType);
-                AllocateField(x.Name, fieldType, x.IsFinal, x.Getter != null, x.Setter != null, null);
+                AllocateField(x.Name, fieldType, x.IsFinal, x.Getter != null, x.Setter != null);
             }
 
             if (pendingSuperType.Indexer != null)
@@ -420,8 +417,7 @@ namespace Compiler.CodeGeneration.Artifacts
                 Indexer = AllocateIndexer(
                     pendingSuperType.Indexer.KeyType.ToConcreteType(pendingBType),
                     pendingSuperType.Indexer.KeyIdent,
-                    pendingSuperType.Indexer.ReturnType.ToConcreteType(pendingBType),
-                    null
+                    pendingSuperType.Indexer.ReturnType.ToConcreteType(pendingBType)
                 );
             }
 

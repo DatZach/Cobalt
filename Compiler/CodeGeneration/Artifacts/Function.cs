@@ -47,8 +47,6 @@ namespace Compiler.CodeGeneration.Artifacts
 
         public bool IsDestructor { get; set; } // TODO Yeah definitely needs to be refactored somehow...
 
-        public Token Source { get; } // TODO Eww, move to seperate debug symbol
-
         IEnumerable<ISymbol> IDebugSymbolProvider.Symbols
         {
             get
@@ -126,8 +124,7 @@ namespace Compiler.CodeGeneration.Artifacts
             IScopeContext parent,
             Compiler compiler,
             CallingConvention callingConvention,
-            bool isSignature,
-            Token source
+            bool isSignature
         ) {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Parent = parent ?? throw new ArgumentNullException(nameof(parent));
@@ -140,8 +137,6 @@ namespace Compiler.CodeGeneration.Artifacts
             IsSignature = isSignature;
             Body = new InstructionBuffer();
             MutatedSymbols = new HashSet<ISymbol>();
-
-            Source = source;
 
             blockScopeStack = new Stack<BlockScope>();
             generics = new List<GenericDefinition>();
@@ -327,7 +322,7 @@ namespace Compiler.CodeGeneration.Artifacts
 
             var concreteName = $"{Name}`{bType}";
 
-            var concreteFunction = module.AllocateFunction(concreteName, CallingConvention, Source);
+            var concreteFunction = module.AllocateFunction(concreteName, CallingConvention);
             concreteFunction.AttachOperator(Operator);
             concreteFunction.AttachReturnType(ReturnType.ToConcreteType(bType));
             foreach (var x in Parameters)

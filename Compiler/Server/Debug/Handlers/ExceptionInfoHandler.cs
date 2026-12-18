@@ -20,7 +20,7 @@ namespace Compiler.Server.Debug.Handlers
 
             var result = Task.FromResult(new ExceptionInfoResponse
             {
-                ExceptionId = "", // TODO ???
+                ExceptionId = "",
                 Description = debuggerService.LastError.Message,
                 BreakMode = ExceptionBreakMode.UserUnhandled,
                 Details = debuggerService.LastError

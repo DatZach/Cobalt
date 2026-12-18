@@ -1860,7 +1860,7 @@ namespace Compiler.CodeGeneration
             }
             else if (candidatesStorage?.Type.Tag is FunctionSignature tagSignature)
             {
-                function = new Function("$anonymous", CurrentModule, this, CallingConvention.Default, false, null);
+                function = new Function("$anonymous", CurrentModule, this, CallingConvention.Default, false);
                 foreach (var y in tagSignature.Parameters)
                     function.AllocateParameter(y.Name, y.Type, y.IsSpread, y.DefaultValue);
                 function.AttachReturnType(tagSignature.ReturnType);
@@ -2108,8 +2108,7 @@ namespace Compiler.CodeGeneration
                 CurrentModule,
                 this,
                 CallingConvention.Default,
-                false,
-                null
+                false
             );
 
             contextStack.Push(function);
@@ -2735,8 +2734,7 @@ namespace Compiler.CodeGeneration
                     CurrentModule,
                     this,
                     CallingConvention.Default,
-                    false,
-                    null
+                    false
                 );
 
                 contextStack.Push(function);
@@ -2844,7 +2842,7 @@ namespace Compiler.CodeGeneration
                 // PASS 1 - Compilation
                 // NOTE We must compile all imported scripts before we compile this script; list is in import order
                 Intrinsics.InitializeForPass1(compiler);
-                compiler.FunctionStringError = compiler.RootModule.AllocateFunction("string", CallingConvention.Default, null);
+                compiler.FunctionStringError = compiler.RootModule.AllocateFunction("string", CallingConvention.Default);
                 compiler.FunctionStringError.AllocateParameter("code", CobType.Error, false, null);
                 compiler.FunctionStringError.AttachReturnType(CobType.String);
 
@@ -2916,8 +2914,7 @@ namespace Compiler.CodeGeneration
                 ctxFunction.Parent,
                 this,
                 CallingConvention.Default,
-                false,
-                ast.Token
+                false
             );
 
             jitFunction.PushBlockScope();

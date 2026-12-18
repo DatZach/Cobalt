@@ -6,6 +6,7 @@ using Compiler.Lexer;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using System.Text;
+using Microsoft.Extensions.Logging.Abstractions;
 using Message = Compiler.Ast.Message;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
@@ -116,8 +117,13 @@ namespace Compiler.Server.Debug.Services
                     }
                     catch
                     {
-                        isRunning = false;
+                        signalIsRunning = null;
+                        debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true });
+                        while (signalIsRunning != true)
+                            System.Threading.Thread.Sleep(1);
+
                         vm = null;
+                        break;
                     }
                 }
 
@@ -189,12 +195,6 @@ namespace Compiler.Server.Debug.Services
                 }
             }
 
-            signalIsRunning = null;
-            debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true });
-            while (signalIsRunning == null)
-                System.Threading.Thread.Sleep(1);
-
-            debugServer.Interface.SendExited(new ExitedEvent());
             debugServer.Interface.SendTerminated(new TerminatedEvent());
         }
 
@@ -294,7 +294,6 @@ namespace Compiler.Server.Debug.Services
             signalIsRunning = true;
         }
 
-        // TODO Make this a property?
         public IReadOnlyList<StackFrame> ResolveStackTrace()
         {
             if (vm == null || artifact == null)
@@ -303,10 +302,6 @@ namespace Compiler.Server.Debug.Services
             var result = new List<StackFrame>();
             foreach (var frame in vm.Stack)
             {
-                // TODO Remove Function.Source I think
-                if (frame.Function.Source == null)
-                    continue;
-
                 frame.Function.ResolveSourceCodeRangeForIP(
                     frame.IP,
                     out var startLine, out var startColumn,
@@ -413,7 +408,7 @@ namespace Compiler.Server.Debug.Services
 
                     result.Add(new Variable
                     {
-                        Name = memberMeta.Name,
+                        Name = memberMeta?.Name ?? "<unknown>",
                         Type = member.Type.ToString(),
                         Value = member.ToValueString(),
                         VariablesReference = referenceIndex,
@@ -436,7 +431,6 @@ namespace Compiler.Server.Debug.Services
             }
         }
 
-        // TODO Perhaps only permit REPL evaluation if the source is from the REPL prompt
         public CodeGeneration.Artifacts.Variable? Evaluate(string expression, int frameId)
         {
             if (vm == null || artifact == null)
@@ -479,12 +473,7 @@ namespace Compiler.Server.Debug.Services
             }
 
             if (jitFunction == null || messages.HasErrors)
-            {
-                //messages.Print();
-                //SendOutput(OutputEventCategory.StandardError, messages.ToString());
                 throw new Exception(messages.ToString());
-                return null;
-            }
 
             try
             {
@@ -532,7 +521,7 @@ namespace Compiler.Server.Debug.Services
                         eInstructionBoundary.Statement  => "$ " + instruction,
                         _ => "  " + instruction
                     },
-                    Location = new Source { Path = frame.Function.Source.Filename },
+                    Location = new Source { Path = instruction.DebugSymbol?.StartToken.Filename },
                     Line = instruction.DebugSymbol?.StartToken.Line,
                     Column = instruction.DebugSymbol?.StartToken.Column,
                     EndLine = instruction.DebugSymbol?.EndToken.Line,
@@ -543,12 +532,61 @@ namespace Compiler.Server.Debug.Services
             return result;
         }
 
-        public void GoTo(long id)
+        public GotoTarget? ResolveGoToTarget(string? path, int line)
         {
-            if (id == 0)
-                vm.PeekFrame().IP = 0;
-            else if (id == 1)
-                vm.PeekFrame().IP = 50;
+            if (vm == null)
+                return null;
+
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return null;
+
+            for (int ip = 0; ip < frame.Function.Body.Instructions.Count; ++ip)
+            {
+                frame.Function.ResolveSourceCodeRangeForIP(
+                    ip,
+                    out var startLine, out var startColumn,
+                    out var endLine, out var endColumn,
+                    out var filename
+                );
+
+                if (path == null || filename == null
+                ||  !string.Equals(filename, path, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (endLine == null && startLine != line)
+                    continue;
+                else if (startLine > line || endLine < line)
+                    continue;
+
+                return new GotoTarget
+                {
+                    Id = ip,
+                    Label = $"Line {line}",
+                    Line = startLine,
+                    Column = startColumn,
+                    EndLine = endLine,
+                    EndColumn = endColumn,
+                    InstructionPointerReference = ip.ToString("G")
+                };
+            }
+
+            return null;
+        }
+
+        public void GoTo(int id)
+        {
+            if (vm == null)
+                return;
+
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return;
+
+            signalIsRunning = false;
+            frame.IP = id;
+
+            debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true, ThreadId = 0 });
         }
 
         private void SendOutputLine(OutputEventCategory category, string value) => SendOutput(category, value + Environment.NewLine);
