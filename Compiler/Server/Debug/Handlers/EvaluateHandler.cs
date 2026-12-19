@@ -1,4 +1,5 @@
-﻿using Compiler.Server.Debug.Services;
+﻿using Compiler.CodeGeneration.Artifacts;
+using Compiler.Server.Debug.Services;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Requests;
 
 namespace Compiler.Server.Debug.Handlers
@@ -14,13 +15,33 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<EvaluateResponse> Handle(EvaluateArguments request, CancellationToken cancellationToken)
         {
-            var result = debuggerService.Evaluate(request.Expression);
-            return Task.FromResult(new EvaluateResponse
+            try
             {
-                Result = result?.Value?.ToString() ?? "(null)",
-                Type = result?.Type.ToString(),
-                VariablesReference = -1
-            });
+                var result = debuggerService.Evaluate(request.Expression, (int)request.FrameId.GetValueOrDefault(0));
+
+                long variablesReference;
+                if (result != null && result.Type == eCobType.Record)
+                {
+                    var variables = debuggerService.ResolveLocals();
+                    variablesReference = variables.FirstOrDefault(x => x.Name == request.Expression)?.VariablesReference ?? 0;
+                }
+                else
+                    variablesReference = 0;
+
+                return Task.FromResult(new EvaluateResponse
+                {
+                    Result = result?.ToValueString() ?? "(null)",
+                    Type = result?.Type.ToString(),
+                    VariablesReference = variablesReference
+                });
+            }
+            catch (Exception ex)
+            {
+                return Task.FromResult(new EvaluateResponse
+                {
+                    Result = ex.Message
+                });
+            }
         }
     }
 }

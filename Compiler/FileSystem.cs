@@ -76,6 +76,7 @@ namespace Compiler
             while (i < content.Length)
             {
                 int j = content.IndexOf('\n', i);
+                if (j == -1) j = content.Length;
 
                 if (idx == lineIndex)
                     return content.Substring(i, j - i);

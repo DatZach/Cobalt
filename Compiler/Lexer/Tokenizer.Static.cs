@@ -7,6 +7,8 @@ namespace Compiler.Lexer
         private readonly static OperatorDictionary Operators;
         private readonly static Dictionary<string, TokenType> Keywords;
 
+        public static bool IsKeyword(TokenType tokenType) => Keywords.ContainsValue(tokenType);
+
         static Tokenizer()
         {
             Operators = new OperatorDictionary

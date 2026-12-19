@@ -1,17 +1,14 @@
-﻿using System.Diagnostics;
-using System.IO.Pipelines;
-using System.IO.Pipes;
-using System.Net.NetworkInformation;
-using Compiler.Ast;
+﻿using Compiler.Ast;
 using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Interpreter;
 using Compiler.Lexer;
-using Compiler.Server;
 using Compiler.Server.Debug;
 using Compiler.Server.Language;
 using Nerdbank.Streams;
-using PipeOptions = System.IO.Pipes.PipeOptions;
+using System.Diagnostics;
+using System.IO.Pipes;
+using System.Reflection;
 
 namespace Compiler
 {
@@ -24,6 +21,8 @@ namespace Compiler
         internal static string LibraryDirectory { get; private set; }
 
         internal static string PreambleSource { get; private set; }
+
+        internal static int PreambleLineCount { get; private set; }
 
         private static Stopwatch swCompiler;
         private static Stopwatch swRuntime;
@@ -66,6 +65,7 @@ namespace Compiler
             LibraryDirectory = Config.LibraryDirectory ?? Path.Combine(Path.GetDirectoryName(asm.Location), "Library");
 
             PreambleSource = Config.PreambleSource ?? $"import Library;{Environment.NewLine}{Environment.NewLine}";
+            PreambleLineCount = PreambleSource.Count(x => x == '\n');
         }
 
         public static void DoCompileAndRun()
@@ -79,7 +79,8 @@ namespace Compiler
                 var source = PreambleSource + FileSystem.ReadAllText(Config.EntrySourceFilePath);
                 var tokens = Tokenizer.Tokenize(source, Config.EntrySourceFilePath, messages);
                 var ast = Parser.Parse(tokens, messages);
-                artifact = CodeGeneration.Compiler.Compile(ast, messages);
+                var compiler = CodeGeneration.Compiler.Compile(ast, messages);
+                artifact = compiler.Artifact;
             }
             catch (FatalParserException ex)
             {
@@ -98,12 +99,12 @@ namespace Compiler
 
             if (artifact == null)
             {
-                messages.Print();
+                Console.Write(messages);
                 return;
             }
             else if (messages.Count > 0)
             {
-                messages.Print();
+                Console.Write(messages);
 
                 if (messages.HasErrors)
                     return;
@@ -117,7 +118,6 @@ namespace Compiler
             if (artifact.ArtifactDirectives.Count == 0)
             {
                 swRuntime = Stopwatch.StartNew();
-                using var vm = new VirtualMachine(artifact);
                 if (artifact.EntryFunction == null)
                 {
                     Console.WriteLine("Aborting. No artifact specified, and no Main function exported.");
@@ -126,6 +126,7 @@ namespace Compiler
 
                 try
                 {
+                    using var vm = new VirtualMachine(artifact);
                     vm.ExecuteFunction(artifact.EntryFunction);
                 }
                 catch 
@@ -179,7 +180,131 @@ namespace Compiler
 
         private static void DoREPL()
         {
+            const string StdinFilename = "<stdin>";
 
+            RuntimeConfig.PrintHeader();
+            Console.WriteLine();
+
+            var messages = new MessageCollection();
+
+            // BOOTSTRAP
+            var source = PreambleSource + "\r\n=> function() { }";
+            var tokens = Tokenizer.Tokenize(source, StdinFilename, messages);
+            var ast = Parser.Parse(tokens, messages);
+            var compiler = CodeGeneration.Compiler.Compile(ast, messages);
+            var artifact = compiler.Artifact;
+
+            using var vm = new VirtualMachine(artifact);
+            vm.PushFrame(artifact.EntryFunction!, new List<Variable>(), null);
+
+            while (true)
+            {
+                // READ
+                source = "";
+                do
+                {
+                    Console.Write(source.Length == 0 ? ">>> " : "... ");
+                    var line = Console.ReadLine();
+                    if (string.IsNullOrEmpty(line))
+                        break;
+
+                    source += line;
+                } while (ResolveBraceStack(source) > 0);
+
+                if (string.IsNullOrWhiteSpace(source))
+                    continue;
+                else if (source.Trim() == "exit")
+                    break;
+
+                FileSystem.OpenDocument(StdinFilename, source);
+
+                // COMPILE
+                messages = new MessageCollection();
+                Function? jitFunction;
+                try
+                {
+                    tokens = Tokenizer.Tokenize(source, StdinFilename, messages);
+                    if (tokens.Count > 0 && !Tokenizer.IsKeyword(tokens[0].Type))
+                    {
+                        tokens = new[] { new Token(TokenType.FatArrow, "=>", StdinFilename, 0, 0) }
+                                 .Concat(tokens)
+                                 .ToList();
+                    }
+
+                    ast = Parser.Parse(tokens, messages);
+                    jitFunction = compiler.CompileAddendum(artifact.EntryFunction!, ast);
+                }
+                catch (Exception ex)
+                {
+                    messages.Add(Message.UncaughtException1, Token.EndOfStream, Token.EndOfStream, ex.Message, ex.StackTrace);
+                    jitFunction = null;
+                }
+
+                if (messages.HasErrors || jitFunction == null)
+                {
+                    Console.Write(messages);
+                    continue;
+                }
+
+                // EXECUTE
+                Variable? result = null;
+                try
+                {
+                    result = vm.ExecuteFunctionInFrame(jitFunction);
+                }
+                catch { /* Squash, error already printed by VM */ }
+
+                if (result == null)
+                    continue;
+
+                // PRINT
+                Console.WriteLine(result.ToValueString());
+                Console.WriteLine();
+            }
+
+            static int ResolveBraceStack(string value)
+            {
+                int braceStack = 0;
+                var inString = false;
+                var inChar = false;
+                var inMultiLineComment = false;
+                var inSingleLineComment = false;
+
+                for (int i = 0; i < value.Length; ++i)
+                {
+                    var ch0 = value[i];
+                    var ch1 = i < value.Length - 1 ? value[i + 1] : '\0';
+
+                    if (!inString && !inChar)
+                    {
+                        if (ch0 == '/' && ch1 == '*')
+                            inMultiLineComment = true;
+                        else if (ch0 == '*' && ch1 == '/')
+                            inMultiLineComment = false;
+                        else if (ch0 == '/' && ch1 == '/')
+                            inSingleLineComment = true;
+                        else if (inSingleLineComment && ch0 == '\n')
+                            inSingleLineComment = false;
+                    }
+                    else if (!inMultiLineComment && !inSingleLineComment)
+                    {
+                        if (ch0 == '"')
+                            inString = !inString;
+                        else if (ch0 == '\'')
+                            inChar = !inChar;
+                    }
+
+                    if (inString || inChar || inMultiLineComment || inSingleLineComment)
+                        continue;
+
+                    if (ch0 == '{')
+                        ++braceStack;
+                    else if (ch0 == '}')
+                        --braceStack;
+                }
+
+                return braceStack;
+            }
         }
 
         private static void PrintCompilerState(Artifact artifact)
@@ -367,7 +492,25 @@ namespace Compiler
 
         public static void PrintHelp()
         {
-            Console.WriteLine("Cobalt [SourceFile] [--server]");
+            PrintHeader();
+            Console.WriteLine("\t[SourceFile] [--server]"); // TODO Improve
+        }
+
+        public static void PrintHeader()
+        {
+            var asm = Assembly.GetExecutingAssembly();
+            var aiva = asm.GetCustomAttribute<AssemblyInformationalVersionAttribute>();
+            var version = aiva?.InformationalVersion;
+            if (version != null)
+            {
+                var parts = version.Split('+');
+                if (parts.Length == 2)
+                    version = string.Join('-', parts[0], parts[1][..7]);
+            }
+            else
+                version = "UNKNOWN";
+
+            Console.WriteLine($"Cobalt v{version}");
         }
     }
 

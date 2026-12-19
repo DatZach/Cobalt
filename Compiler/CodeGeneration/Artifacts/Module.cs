@@ -49,8 +49,7 @@ namespace Compiler.CodeGeneration.Artifacts
 
             InitializerFunction = AllocateFunction(
                 "$Initializer",
-                CallingConvention.Default,
-                null
+                CallingConvention.Default
             );
         }
 
@@ -129,10 +128,9 @@ namespace Compiler.CodeGeneration.Artifacts
         // TODO Probably refactor callingConvention too
         public Function AllocateFunction(
             string name,
-            CallingConvention callingConvention,
-            Token source
+            CallingConvention callingConvention
         ) {
-            var function = new Function(name, this, compiler, callingConvention, false, source);
+            var function = new Function(name, this, compiler, callingConvention, false);
 
             functions.Add(function);
             compiler.Functions.Add(function);

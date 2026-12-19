@@ -32,7 +32,6 @@ namespace Compiler.Server.Debug
                     .WithHandler<PauseHandler>()
                     .WithHandler<ContinueHandler>()
                     .WithHandler<NextHandler>()
-                    .WithHandler<StepInTargetsHandler>()
                     .WithHandler<StepInHandler>()
                     .WithHandler<StepOutHandler>()
                     .WithHandler<GotoTargetsHandler>()

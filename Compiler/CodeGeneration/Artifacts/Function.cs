@@ -47,8 +47,6 @@ namespace Compiler.CodeGeneration.Artifacts
 
         public bool IsDestructor { get; set; } // TODO Yeah definitely needs to be refactored somehow...
 
-        public Token Source { get; } // TODO Eww, move to seperate debug symbol
-
         IEnumerable<ISymbol> IDebugSymbolProvider.Symbols
         {
             get
@@ -62,7 +60,8 @@ namespace Compiler.CodeGeneration.Artifacts
         public bool ResolveSourceCodeRangeForIP(
             int ip,
             out int startLine, out int startColumn,
-            out int? endLine, out int? endColumn
+            out int? endLine, out int? endColumn,
+            out string? filename
         ) {
             Token? startToken = null, endToken = null;
             for (int i = ip; startToken == null && i >= 0; --i)
@@ -77,15 +76,12 @@ namespace Compiler.CodeGeneration.Artifacts
                 startColumn = -1;
                 endLine = null;
                 endColumn = null;
+                filename = null;
                 return false;
             }
             else
             {
-                // TODO Account for preamble
-                // TODO .Count is O(n), could be improved
-                var preambleLines = 1;
-                
-                startLine = startToken.Line - preambleLines;
+                startLine = startToken.Line - Program.PreambleLineCount + 1;
                 startColumn = startToken.Column + 1;
                 if (endToken == null
                 ||  Body.Instructions.Count(x => x.DebugSymbol?.StartToken.Line == startToken.Line) == 1)
@@ -95,9 +91,11 @@ namespace Compiler.CodeGeneration.Artifacts
                 }
                 else
                 {
-                    endLine = endToken.Line - preambleLines;
+                    endLine = endToken.Line - Program.PreambleLineCount + 1;
                     endColumn = endToken.Column + endToken.Value.Length + 1;
                 }
+
+                filename = startToken.Filename;
 
                 return true;
             }
@@ -122,8 +120,7 @@ namespace Compiler.CodeGeneration.Artifacts
             IScopeContext parent,
             Compiler compiler,
             CallingConvention callingConvention,
-            bool isSignature,
-            Token source
+            bool isSignature
         ) {
             Name = name ?? throw new ArgumentNullException(nameof(name));
             Parent = parent ?? throw new ArgumentNullException(nameof(parent));
@@ -136,8 +133,6 @@ namespace Compiler.CodeGeneration.Artifacts
             IsSignature = isSignature;
             Body = new InstructionBuffer();
             MutatedSymbols = new HashSet<ISymbol>();
-
-            Source = source;
 
             blockScopeStack = new Stack<BlockScope>();
             generics = new List<GenericDefinition>();
@@ -323,7 +318,7 @@ namespace Compiler.CodeGeneration.Artifacts
 
             var concreteName = $"{Name}`{bType}";
 
-            var concreteFunction = module.AllocateFunction(concreteName, CallingConvention, Source);
+            var concreteFunction = module.AllocateFunction(concreteName, CallingConvention);
             concreteFunction.AttachOperator(Operator);
             concreteFunction.AttachReturnType(ReturnType.ToConcreteType(bType));
             foreach (var x in Parameters)

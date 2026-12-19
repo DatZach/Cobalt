@@ -1,28 +1,36 @@
-﻿using System.Text;
-using Compiler.Ast;
+﻿using Compiler.Ast;
 using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Interpreter;
 using Compiler.Lexer;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
+using System.Text;
 using Message = Compiler.Ast.Message;
+using Thread = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Thread;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
 namespace Compiler.Server.Debug.Services
 {
     internal class DebuggerService
     {
+        public const int VarIndex_None = 0;
+        public const int VarIndex_Registers = 1;
+        public const int VarIndex_Locals = 2;
+
+        public ExceptionDetails? LastError { get; private set; }
+
         private bool? signalIsRunning;
         private SteppingGranularity? singleStep;
         private SteppingDirection singleStepDirection;
-        //private VirtualMachine2.Frame? singleStepFrame;
         private int singleStepFrameDepth;
-        private VirtualMachine2? vm;
+        private VirtualMachine? vm;
+        private Task? vmTask;
         private Artifact? artifact;
+        private CodeGeneration.Compiler? compiler;
 
         private readonly List<CobBreakpoint> breakpoints;
-
+        private readonly HashSet<string> exceptionFilters;
         private readonly CobDebugServer debugServer;
 
         public DebuggerService(CobDebugServer debugServer)
@@ -30,10 +38,12 @@ namespace Compiler.Server.Debug.Services
             this.debugServer = debugServer;
 
             breakpoints = new List<CobBreakpoint>();
+            exceptionFilters = new HashSet<string>();
         }
 
         public void Start()
         {
+            LastError = null;
             signalIsRunning = true;
             singleStep = null;
 
@@ -46,7 +56,8 @@ namespace Compiler.Server.Debug.Services
                     var source = Program.PreambleSource + FileSystem.ReadAllText(Program.Config.EntrySourceFilePath);
                     var tokens = Tokenizer.Tokenize(source, Program.Config.EntrySourceFilePath, messages);
                     var ast = Parser.Parse(tokens, messages);
-                    artifact = CodeGeneration.Compiler.Compile(ast, messages);
+                    compiler = CodeGeneration.Compiler.Compile(ast, messages);
+                    artifact = compiler.Artifact;
                 }
                 catch (FatalParserException ex)
                 {
@@ -61,16 +72,15 @@ namespace Compiler.Server.Debug.Services
 
                 if (artifact == null || artifact.EntryFunction == null)
                 {
-                    messages.Print();
-                    SendOutput(OutputEventCategory.StandardError, "COMPILE ERRORS");
+                    SendOutput(OutputEventCategory.StandardError, messages.ToString());
                     return;
                 }
 
-                vm = new VirtualMachine2(artifact);
+                vm = new VirtualMachine(artifact);
                 vm.OnExceptionOccurred += VirtualMachine_OnExceptionOccurred;
-                vm.Push(artifact.EntryFunction, new List<CodeGeneration.Artifacts.Variable>(), null);
+                vm.PushFrame(artifact.EntryFunction, new List<CodeGeneration.Artifacts.Variable>(), null);
 
-                Task.Factory.StartNew(Task_VirtualMachine);
+                vmTask = Task.Factory.StartNew(Task_VirtualMachine);
             }
         }
 
@@ -90,7 +100,7 @@ namespace Compiler.Server.Debug.Services
 
                 if (breakpoints.Count > 0 && wasRunning)
                 {
-                    var frame = vm.Stack.Peek();
+                    var frame = vm.PeekFrame()!;
                     for (var i = 0; isRunning && i < breakpoints.Count; ++i)
                     {
                         var breakpoint = breakpoints[i];
@@ -105,13 +115,29 @@ namespace Compiler.Server.Debug.Services
                 }
 
                 if (isRunning)
-                    vm.Tick();
+                {
+                    try
+                    {
+                        vm.Tick();
+                    }
+                    catch
+                    {
+                        signalIsRunning = null;
+                        debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true });
+                        while (signalIsRunning != true)
+                            System.Threading.Thread.Sleep(1);
+
+                        debugServer.Interface.SendTerminated(new TerminatedEvent());
+                        vm = null;
+                        break;
+                    }
+                }
 
                 if (isRunning && singleStep != null)
                 {
                     wasRunning = isRunning;
 
-                    var frame = vm.Stack.Peek();
+                    var frame = vm.PeekFrame()!;
                     var instructions = frame.Function.Body.Instructions;
                     if (singleStep == SteppingGranularity.Statement)
                     {
@@ -153,7 +179,7 @@ namespace Compiler.Server.Debug.Services
                     }
                     else if (singleStep == SteppingGranularity.Line)
                     {
-                        frame.Function.ResolveSourceCodeRangeForIP(frame.IP, out var currentLine, out _, out _, out _);
+                        frame.Function.ResolveSourceCodeRangeForIP(frame.IP, out var currentLine, out _, out _, out _, out _);
                         var lineInstruction = instructions.LastOrDefault(
                             x => x.DebugSymbol != null
                               && x.DebugSymbol.StartToken.Line == currentLine
@@ -174,37 +200,68 @@ namespace Compiler.Server.Debug.Services
                         debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true });
                 }
             }
-
-            //debugServer.Shutdown();
         }
-
-        public string? LastError_Name { get; private set; }
-        public string? LastError_StackTrace { get; private set; }
-        public Exception? LastError_NativeException { get; private set; }
 
         private void VirtualMachine_OnExceptionOccurred(string errorName, string stackTrace, Exception? nativeException)
         {
-            LastError_Name = errorName;
-            LastError_StackTrace = stackTrace;
-            LastError_NativeException = nativeException;
-            signalIsRunning = false;
+            if (exceptionFilters.Contains("*") || exceptionFilters.Contains(errorName))
+                return;
 
+            LastError = new ExceptionDetails
+            {
+                Message = nativeException?.Message ?? errorName,
+                TypeName = nativeException?.GetType().Name ?? errorName,
+                FullTypeName = nativeException?.GetType().FullName ?? $"error.{errorName}",
+                StackTrace = stackTrace
+            };
+            
             debugServer.Interface.SendStopped(new StoppedEvent
             {
                 Reason = StoppedEventReason.Exception,
                 Description = "PAUSED ON ERROR",
                 PreserveFocusHint = false,
                 Text = errorName,
-                AllThreadsStopped = true,
-                ThreadId = 0
+                ThreadId = 0,
+                AllThreadsStopped = true
             });
+
+            // NOTE This handler is called within the Long Running .NET Task responsible for executing the VM
+            //      We must  wait for the Client to request our stack trace and the subsequent exception info
+            //      before we continue because the VM will dispatch an UnwindException which terminates the Task
+            //      and the VM, which destroys the context that the Client requires to display the exception info
+            while (LastError != null)
+                System.Threading.Thread.Sleep(1);
+        }
+
+        public void SetExceptionFilters(IReadOnlyList<string> filters)
+        {
+            exceptionFilters.Clear();
+            foreach (var x in filters)
+                exceptionFilters.Add(x);
+        }
+
+        public void ClearException()
+        {
+            LastError = null;
         }
 
         public void Stop()
         {
             signalIsRunning = false;
             vm = null;
+
             debugServer.Shutdown();
+        }
+
+        public void Restart()
+        {
+            signalIsRunning = false;
+            vm = null;
+
+            while (vmTask != null && !vmTask.IsCompleted)
+                System.Threading.Thread.Sleep(1);
+
+            Start();
         }
 
         public void Pause()
@@ -218,7 +275,6 @@ namespace Compiler.Server.Debug.Services
                 return;
 
             singleStepDirection = SteppingDirection.Over;
-            //singleStepFrame = vm.Stack.Peek();
             singleStepFrameDepth = vm.Stack.Count;
             singleStep = granularity;
             signalIsRunning = true;
@@ -230,7 +286,6 @@ namespace Compiler.Server.Debug.Services
                 return;
 
             singleStepDirection = SteppingDirection.In;
-            //singleStepFrame = vm.Stack.Peek();
             singleStepFrameDepth = vm.Stack.Count;
             singleStep = granularity;
             signalIsRunning = true;
@@ -242,13 +297,11 @@ namespace Compiler.Server.Debug.Services
                 return;
 
             singleStepDirection = SteppingDirection.Out;
-            //singleStepFrame = vm.Stack.Skip(1).FirstOrDefault();
             singleStepFrameDepth = vm.Stack.Count;
             singleStep = granularity;
             signalIsRunning = true;
         }
 
-        // TODO Make this a property?
         public IReadOnlyList<StackFrame> ResolveStackTrace()
         {
             if (vm == null || artifact == null)
@@ -257,14 +310,11 @@ namespace Compiler.Server.Debug.Services
             var result = new List<StackFrame>();
             foreach (var frame in vm.Stack)
             {
-                // TODO Remove Function.Source I think
-                if (frame.Function.Source == null)
-                    continue;
-
                 frame.Function.ResolveSourceCodeRangeForIP(
                     frame.IP,
                     out var startLine, out var startColumn,
-                    out var endLine, out var endColumn
+                    out var endLine, out var endColumn,
+                    out var filename
                 );
                 result.Add(new StackFrame
                 {
@@ -272,8 +322,8 @@ namespace Compiler.Server.Debug.Services
                     Name = frame.Function.Name,
                     Source  = new Source
                     {
-                        Name = Path.GetFileNameWithoutExtension(frame.Function.Source.Filename),
-                        Path = frame.Function.Source.Filename
+                        Name = Path.GetFileNameWithoutExtension(filename),
+                        Path = filename
                     },
                     Line = startLine,
                     Column = startColumn,
@@ -308,31 +358,158 @@ namespace Compiler.Server.Debug.Services
             breakpoints.AddRange(result);
         }
 
-        public IReadOnlyList<Variable> ResolveVariables()
+        public IReadOnlyList<Scope> ResolveVariableScopes()
+        {
+            return new[]
+            {
+                new Scope
+                {
+                    Name = "Locals",
+                    PresentationHint = "locals",
+                    VariablesReference = VarIndex_Locals
+                },
+                new Scope
+                {
+                    Name = "Registers",
+                    PresentationHint = "registers",
+                    VariablesReference = VarIndex_Registers
+                }
+            };
+        }
+
+        public IReadOnlyList<Variable> ResolveVariables(int variableIndex)
+        {
+            if (variableIndex == VarIndex_Registers)
+                return ResolveRegisters();
+            else if (variableIndex == VarIndex_Locals)
+            {
+                var locals = ResolveLocals();
+                locals = locals.Where(x => x.NamedVariables == null).ToList();
+                return locals;
+            }
+            else
+            {
+                var locals = ResolveLocals();
+                locals = locals.Where(x => x.NamedVariables == variableIndex).ToList();
+                return locals;
+            }
+
+            return Array.Empty<Variable>();
+        }
+
+        public IReadOnlyList<Variable> ResolveRegisters()
         {
             if (vm == null)
                 return Array.Empty<Variable>();
 
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return Array.Empty<Variable>();
+
             var result = new List<Variable>();
-            var frame = vm.Stack.Peek();
 
-            result.AddRange(frame.Parameters.Where(x => x != null).Select(x => new Variable
+            result.Add(new Variable
             {
-                Name = x.Name,
-                Value = x.Value?.ToString() ?? "(null)",
-                Type = x.Type.ToString(),
-            }));
+                Name = "IP",
+                Value = ResolveInstructionPointerReference(frame, frame.IP) ?? "<unset>"
+            });
 
-            result.AddRange(frame.Locals.Where(x => x != null).Select(x => new Variable
+            for (var i = 0; i < frame.Registers.Length; i++)
             {
-                Name = frame.Function.Locals[IndexOf(frame.Locals, x)].Name,
-                Value = x.Value?.ToString() ?? "(null)",
-                Type = x.Type.ToString(),
-            }));
+                var register = frame.Registers[i];
+                result.Add(new Variable { Name = $"r{i}", Value = register?.ToValueString() ?? "<unset>" });
+            }
+
+            return result;
+        }
+
+        public IReadOnlyList<Variable> ResolveLocals()
+        {
+            if (vm == null)
+                return Array.Empty<Variable>();
+
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return Array.Empty<Variable>();
+
+            // TODO Resolve value string for properties
+
+            var result = new List<Variable>();
+
+            var dives = new Stack<(int Index, CodeGeneration.Artifacts.Variable Value)>();
+            var variablesReference = VarIndex_Locals;
+
+            foreach (var argument in frame.Arguments.Where(x => x != null))
+            {
+                int referenceIndex;
+                if (argument.Type == eCobType.Record)
+                {
+                    referenceIndex = ++variablesReference;
+                    dives.Push((referenceIndex, argument));
+                }
+                else
+                    referenceIndex = VarIndex_None;
+
+                result.Add(new Variable
+                {
+                    Name = frame.Function.Parameters[IndexOf(frame.Arguments, argument)].Name,
+                    Type = argument.Type.ToString(),
+                    Value = argument.ToValueString(),
+                    VariablesReference = referenceIndex
+                });
+            }
+
+            foreach (var local in frame.Locals.Where(x => x != null))
+            {
+                int referenceIndex;
+                if (local.Type == eCobType.Record)
+                {
+                    referenceIndex = ++variablesReference;
+                    dives.Push((referenceIndex, local));
+                }
+                else
+                    referenceIndex = VarIndex_None;
+
+                result.Add(new Variable
+                {
+                    Name = frame.Function.Locals[IndexOf(frame.Locals, local)].Name,
+                    Type = local.Type.ToString(),
+                    Value = local.ToValueString(),
+                    VariablesReference = referenceIndex
+                });
+            }
+
+            while (dives.Count > 0)
+            {
+                var dive = dives.Pop();
+                for (var i = 0; i < dive.Value.RecordValue.Length; i++)
+                {
+                    var member = dive.Value.RecordValue[i];
+                    var memberMeta = dive.Value.Type.TagRecord!.FindField(i);
+
+                    int referenceIndex;
+                    if (member.Type == eCobType.Record)
+                    {
+                        referenceIndex = ++variablesReference;
+                        dives.Push((referenceIndex, member));
+                    }
+                    else
+                        referenceIndex = VarIndex_None;
+
+                    result.Add(new Variable
+                    {
+                        Name = memberMeta?.Name ?? "<unknown>",
+                        Type = member.Type.ToString(),
+                        Value = member.ToValueString(),
+                        VariablesReference = referenceIndex,
+                        NamedVariables = dive.Index
+                    });
+                }
+            }
 
             return result;
 
-            int IndexOf(IReadOnlyList<CodeGeneration.Artifacts.Variable> list, CodeGeneration.Artifacts.Variable value)
+            int IndexOf(IList<CodeGeneration.Artifacts.Variable> list, CodeGeneration.Artifacts.Variable value)
             {
                 for (int i = 0; i < list.Count; ++i)
                 {
@@ -344,24 +521,72 @@ namespace Compiler.Server.Debug.Services
             }
         }
 
-        public CodeGeneration.Artifacts.Variable? Evaluate(string expression)
+        public CodeGeneration.Artifacts.Variable? Evaluate(string expression, int frameId)
         {
-            // TODO Support frameID
-            if (vm == null)
+            if (vm == null || artifact == null || compiler == null)
                 return null;
 
-            if (long.TryParse(expression, out var longValue))
-                return new CodeGeneration.Artifacts.Variable("$imm", CobType.Int, longValue);
-
             int idx;
-            var frame = vm.Stack.Peek();
+            var frame = vm.PeekFrame(frameId);
+            if (frame == null)
+                return null;
+
+            // QUICK EVALUATE
             if ((idx = IndexOf(frame.Function.Parameters, expression)) != -1)
-                return frame.Parameters[idx];
+                return frame.Arguments[idx];
 
             if ((idx = IndexOf(frame.Function.Locals, expression)) != -1)
                 return frame.Locals[idx];
 
-            return null;
+
+            // JIT EVALUATE
+            const string DebugEvalFilename = "<debug-eval>";
+
+            var messages = new MessageCollection();
+
+            Function? jitFunction;
+            try
+            {
+                var source = expression;
+
+                FileSystem.OpenDocument(DebugEvalFilename, source);
+                var tokens = Tokenizer.Tokenize(source, DebugEvalFilename, messages);
+                if (tokens.Count > 0 && !Tokenizer.IsKeyword(tokens[0].Type))
+                {
+                    tokens = new[] { new Token(TokenType.FatArrow, "=>", DebugEvalFilename, 0, 0) }
+                             .Concat(tokens)
+                             .ToList();
+                }
+                
+                var ast = Parser.Parse(tokens, messages);
+                jitFunction = compiler.CompileAddendum(frame.Function, ast);
+            }
+            catch (FatalParserException ex)
+            {
+                messages.Add(Message.UncaughtException0, Token.EndOfStream, Token.EndOfStream, ex.Message);
+                jitFunction = null;
+            }
+            catch (Exception ex)
+            {
+                messages.Add(Message.UncaughtException1, Token.EndOfStream, Token.EndOfStream, ex.Message, ex.StackTrace);
+                jitFunction = null;
+            }
+
+            if (jitFunction == null || messages.HasErrors)
+                throw new Exception(messages.ToString());
+
+            var oldUserPanicCallback = vm.UserPanicCallback;
+            exceptionFilters.Add("*");
+            try
+            {
+                var result = vm.ExecuteFunctionInFrame(jitFunction);
+                return result;
+            }
+            finally
+            {
+                exceptionFilters.Remove("*");
+                vm.UserPanicCallback = oldUserPanicCallback;
+            }
 
             int IndexOf(IReadOnlyList<CodeGeneration.Artifacts.Variable> list, string name)
             {
@@ -380,7 +605,10 @@ namespace Compiler.Server.Debug.Services
             if (vm == null)
                 return Array.Empty<DisassembledInstruction>();
 
-            var frame = vm.Stack.Peek();
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return Array.Empty<DisassembledInstruction>();
+
             var result = new List<DisassembledInstruction>();
             for (var i = 0; i < frame.Function.Body.Instructions.Count; ++i)
             {
@@ -395,7 +623,7 @@ namespace Compiler.Server.Debug.Services
                         eInstructionBoundary.Statement  => "$ " + instruction,
                         _ => "  " + instruction
                     },
-                    Location = new Source { Path = frame.Function.Source.Filename },
+                    Location = new Source { Path = instruction.DebugSymbol?.StartToken.Filename },
                     Line = instruction.DebugSymbol?.StartToken.Line,
                     Column = instruction.DebugSymbol?.StartToken.Column,
                     EndLine = instruction.DebugSymbol?.EndToken.Line,
@@ -406,12 +634,61 @@ namespace Compiler.Server.Debug.Services
             return result;
         }
 
-        public void GoTo(long id)
+        public GotoTarget? ResolveGoToTarget(string? path, int line)
         {
-            if (id == 0)
-                vm.Stack.Peek().IP = 0;
-            else if (id == 1)
-                vm.Stack.Peek().IP = 50;
+            if (vm == null)
+                return null;
+
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return null;
+
+            for (int ip = 0; ip < frame.Function.Body.Instructions.Count; ++ip)
+            {
+                frame.Function.ResolveSourceCodeRangeForIP(
+                    ip,
+                    out var startLine, out var startColumn,
+                    out var endLine, out var endColumn,
+                    out var filename
+                );
+
+                if (path == null || filename == null
+                ||  !string.Equals(filename, path, StringComparison.OrdinalIgnoreCase))
+                    continue;
+
+                if (endLine == null && startLine != line)
+                    continue;
+                else if (startLine > line || endLine < line)
+                    continue;
+
+                return new GotoTarget
+                {
+                    Id = ip,
+                    Label = $"Line {line}",
+                    Line = startLine,
+                    Column = startColumn,
+                    EndLine = endLine,
+                    EndColumn = endColumn,
+                    InstructionPointerReference = ip.ToString("G")
+                };
+            }
+
+            return null;
+        }
+
+        public void GoTo(int id)
+        {
+            if (vm == null)
+                return;
+
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return;
+
+            signalIsRunning = false;
+            frame.IP = id;
+
+            debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true, ThreadId = 0 });
         }
 
         private void SendOutputLine(OutputEventCategory category, string value) => SendOutput(category, value + Environment.NewLine);
@@ -438,8 +715,8 @@ namespace Compiler.Server.Debug.Services
                     var k = value.IndexOf('}', i + 1);
                     if (k == -1) break;
                     var expression = value.Substring(i + 1, k - i - 1);
-                    var result = Evaluate(expression);
-                    sb.Append(result?.Value ?? "(null)");
+                    var result = Evaluate(expression, 0);
+                    sb.Append(result?.ToValueString() ?? "(null)");
 
                     j = k + 1;
                     i = k;
@@ -451,7 +728,7 @@ namespace Compiler.Server.Debug.Services
             }
         }
 
-        private string? ResolveInstructionPointerReference(VirtualMachine2.Frame frame, int offset)
+        private string? ResolveInstructionPointerReference(VirtualMachine.Frame frame, int offset)
         {
             if (artifact == null)
                 return null;
@@ -460,27 +737,25 @@ namespace Compiler.Server.Debug.Services
         }
 
         private sealed record CobBreakpoint(
-           DebuggerService Debugger,
+            DebuggerService Debugger,
             string Path,
             int Line,
             int? Column,
             string? Condition,
             string? LogMessage
         ) {
-            public bool IsTriggered(VirtualMachine2.Frame frame)
+            public bool IsTriggered(VirtualMachine.Frame frame)
             {
-                var preambleLines = 1; // TODO Implement, obviously
-
                 var token = frame.Function.Body.Instructions[frame.IP].DebugSymbol?.StartToken;
                 if (token == null)
                     return false;
 
                 if (!Path.Equals(token.Filename, StringComparison.OrdinalIgnoreCase)
-                ||  Line != token.Line - preambleLines)
+                ||  Line != token.Line - Program.PreambleLineCount + 1)
                     return false;
 
                 if (Condition != null)
-                    return Debugger.Evaluate(Condition)?.Value is long and 1;
+                    return Debugger.Evaluate(Condition, 0)?.Value is long and 1;
 
                 return true;
             }

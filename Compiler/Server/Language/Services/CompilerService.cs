@@ -55,7 +55,7 @@ namespace Compiler.Server.Language.Services
                 var source = Program.PreambleSource + FileSystem.ReadAllText(path);
                 var tokens = Tokenizer.Tokenize(source, path, messages);
                 var ast = Parser.Parse(tokens, messages);
-                Artifact = CodeGeneration.Compiler.Compile(ast, messages);
+                Artifact = CodeGeneration.Compiler.Compile(ast, messages).Artifact;
             }
             catch (FatalParserException ex)
             {

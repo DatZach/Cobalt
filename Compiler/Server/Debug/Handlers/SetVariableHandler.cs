@@ -14,8 +14,8 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<SetVariableResponse> Handle(SetVariableArguments request, CancellationToken cancellationToken)
         {
-            var value = debuggerService.Evaluate(request.Value);
-            var variable = debuggerService.Evaluate(request.Name);
+            var value = debuggerService.Evaluate(request.Value, 0);
+            var variable = debuggerService.Evaluate(request.Name, 0);
             variable.Value = value.Value;
 
             return Task.FromResult(new SetVariableResponse

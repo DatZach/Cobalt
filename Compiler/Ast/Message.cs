@@ -1,8 +1,11 @@
-﻿using System.Collections;
+﻿using Compiler.Ast.Expressions;
+using Compiler.Lexer;
+using Microsoft.Extensions.Primitives;
+using System;
+using System.Collections;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
-using Compiler.Ast.Expressions;
-using Compiler.Lexer;
+using System.Text;
 
 namespace Compiler.Ast
 {
@@ -118,9 +121,9 @@ namespace Compiler.Ast
 
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
 
-        public void Print()
+        public override string ToString()
         {
-            int preambleLineCount = Program.PreambleSource.Count(x => x == '\n');
+            var sb = new StringBuilder();
 
             int errorCount = 0;
             int warnCount = 0;
@@ -141,23 +144,19 @@ namespace Compiler.Ast
                 var endToken = message.EndToken ?? startToken;
 
                 string typePrefix;
-                ConsoleColor color;
                 if (message.Definition.Type == MessageType.Error)
                 {
-                    color = ConsoleColor.Red;
-                    typePrefix = "ERR";
+                    typePrefix = "\x1b[0;31mERR\x1b[0m";
                     ++errorCount;
                 }
                 else if (message.Definition.Type == MessageType.Warning)
                 {
-                    color = ConsoleColor.Yellow;
-                    typePrefix = "WRN";
+                    typePrefix = "\x1b[0;33mWRN\x1b[0m";
                     ++warnCount;
                 }
                 else if (message.Definition.Type == MessageType.Suggestion)
                 {
-                    color = ConsoleColor.Blue;
-                    typePrefix = "SUG";
+                    typePrefix = "\x1b[0;34mSUG\x1b[0m";
                     ++suggestionCount;
                 }
                 else
@@ -168,54 +167,59 @@ namespace Compiler.Ast
                 {
                     var contentLine = contentLines[i];
 
-                    Console.ForegroundColor = color;
-                    Console.Write(typePrefix);
-                    Console.ForegroundColor = ConsoleColor.White;
-                    Console.Write(i == 0 ? " " : "    ");
-                    Console.WriteLine(contentLine);
+                    sb.Append(typePrefix);
+                    sb.Append(i == 0 ? " " : "    ");
+                    sb.AppendLine(contentLine);
                 }
 
                 var indentCount = (endToken.Line + 1).ToString("G").Length;
                 var indent = new string(' ', indentCount);
-                Console.ForegroundColor = ConsoleColor.Cyan;
-                Console.Write(new string('>', indentCount + 2));
-                Console.Write(' ');
-                //Console.ForegroundColor = ConsoleColor.Gray;
-                Console.WriteLine(startToken.Filename);
+                sb.Append("\x1b[0;96m");
+                sb.Append(new string('>', indentCount + 2));
+                sb.Append(' ');
+                sb.AppendLine(startToken.Filename);
 
                 for (int i = startToken.Line; i <= endToken.Line; ++i)
                 {
                     var lineIndex = i;
                     if (startToken.Filename == Program.Config.EntrySourceFilePath)
-                        lineIndex -= preambleLineCount;
+                        lineIndex -= Program.PreambleLineCount;
                     var line = FileSystem.GetLine(startToken.Filename, lineIndex) ?? "(missing line)";
 
-                    Console.ForegroundColor = ConsoleColor.Cyan;
-                    Console.Write($"{{0,{indentCount}}} | ", lineIndex + 1);
-                    Console.ForegroundColor = ConsoleColor.Gray;
-                    Console.WriteLine(line);
-                    Console.ForegroundColor = ConsoleColor.Cyan;
-                    Console.Write($"{indent} ' ");
-                    Console.Write(new string(' ' , startToken.Column));
-                    Console.ForegroundColor = color;
+                    sb.Append("\x1b[0;96m");
+                    sb.AppendFormat($"{{0,{indentCount}}} | ", lineIndex + 1);
+                    sb.Append("\x1b[0m");
+                    sb.AppendLine(line);
+                    sb.Append("\x1b[0;96m");
+                    sb.Append($"{indent} ' ");
+                    sb.Append(new string(' ' , startToken.Column));
+                    sb.Append(message.Definition.Type switch
+                    {
+                        MessageType.Error => "\x1b[0;31m",
+                        MessageType.Warning => "\x1b[0;33m",
+                        MessageType.Suggestion => "\x1b[0;34m",
+                        _ => "\x1b[0m"
+                    });
                     var tokenLength = startToken.Value.Length;
                     if (startToken != endToken && startToken.Line == endToken.Line)
                         tokenLength += endToken.Column - (startToken.Column + startToken.Value.Length) + endToken.Value.Length;
                     if (startToken.Type == TokenType.String) tokenLength += 2;
-                    Console.WriteLine(new string('^', Math.Max(1, Math.Min(tokenLength, line.Length - startToken.Column))));
-                    Console.WriteLine();
+                    sb.AppendLine(new string('^', Math.Max(1, Math.Min(tokenLength, line.Length - startToken.Column))));
+                    sb.AppendLine();
                 }
             }
 
-            Console.ForegroundColor = ConsoleColor.Gray;
-            Console.Write("Compilation failed, aborting (");
-            Console.Write(errorCount);
-            Console.ForegroundColor = ConsoleColor.Red; Console.Write(errorCount == 1 ? " error" : " errors");
-            Console.ForegroundColor = ConsoleColor.Gray; Console.Write(", ");
-            Console.Write(warnCount);
-            Console.ForegroundColor = ConsoleColor.Yellow; Console.Write(warnCount == 1 ? " warning" : " warnings");
-            Console.ForegroundColor = ConsoleColor.Gray; Console.WriteLine(")");
-            Console.WriteLine();
+            sb.Append("\x1b[0m");
+            sb.Append("Compilation failed, aborting (");
+            sb.Append(errorCount);
+            sb.Append("\x1b[0;31m"); sb.Append(errorCount == 1 ? " error" : " errors");
+            sb.Append("\x1b[0m"); sb.Append(", ");
+            sb.Append(warnCount);
+            sb.Append("\x1b[0;33m"); sb.Append(warnCount == 1 ? " warning" : " warnings");
+            sb.Append("\x1b[0m"); sb.AppendLine(")");
+            sb.AppendLine();
+
+            return sb.ToString();
         }
     }
 
@@ -236,7 +240,7 @@ namespace Compiler.Ast
 
         public static Def UnexpectedToken2 { get; } = new(MessageType.Error, "Expected {0} but found {1} instead");
 
-        public static Def StringUnterminated { get; } = new(MessageType.Error, "Untermined string");
+        public static Def StringUnterminated { get; } = new(MessageType.Error, "Unterminated string");
 
         public static Def StringIllegalEscape { get; } = new(MessageType.Error, "Invalid escape code");
 

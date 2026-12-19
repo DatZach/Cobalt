@@ -15,11 +15,10 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<VariablesResponse> Handle(VariablesArguments request, CancellationToken cancellationToken)
         {
-            // TODO Support request
             return Task.FromResult(new VariablesResponse
             {
                 Variables = new Container<Variable>(
-                    debuggerService.ResolveVariables()
+                    debuggerService.ResolveVariables((int)request.VariablesReference)
                 )
             });
         }

@@ -39,9 +39,7 @@ const path = __importStar(require("path"));
 const vscode = __importStar(require("vscode"));
 const process = __importStar(require("child_process"));
 async function activate(context) {
-    context.subscriptions.push(vscode.commands.registerCommand('extension.cobalt-debug.runEditorContents', (resource) => launchDebugger(resource, false)), vscode.commands.registerCommand('extension.cobalt-debug.debugEditorContents', (resource) => launchDebugger(resource, true)));
-    context.subscriptions.push(vscode.debug.registerDebugConfigurationProvider('cobalt', new CobaltDebugConfigurationProvider()));
-    context.subscriptions.push(vscode.debug.registerDebugAdapterDescriptorFactory('cobalt', new CobaltDebugAdapterFactory()));
+    context.subscriptions.push(vscode.commands.registerCommand('extension.cobalt-debug.runEditorContents', (resource) => launchDebugger(resource, false)), vscode.commands.registerCommand('extension.cobalt-debug.debugEditorContents', (resource) => launchDebugger(resource, true)), vscode.debug.registerDebugConfigurationProvider('cobalt', new CobaltDebugConfigurationProvider()), vscode.debug.registerDebugAdapterDescriptorFactory('cobalt', new CobaltDebugAdapterDescriptorFactory()), vscode.debug.registerDebugAdapterTrackerFactory('cobalt', new CobaltDebugAdapterTrackerFactory()));
 }
 function deactivate() {
     return undefined;
@@ -82,7 +80,7 @@ class CobaltDebugConfigurationProvider {
         return config;
     }
 }
-class CobaltDebugAdapterFactory {
+class CobaltDebugAdapterDescriptorFactory {
     server;
     stdout;
     async createDebugAdapterDescriptor(_session) {
@@ -93,8 +91,7 @@ class CobaltDebugAdapterFactory {
                 .then(_ => undefined);
         }
         const serverPath = path.join(serverDirectory, 'Compiler.exe');
-        const pipeName = "eb925160-12d5-485a-8b99-888865cb4ac3"; // For debugging
-        //const pipeName = crypto.randomUUID();
+        const pipeName = _session.configuration.pipeName || crypto.randomUUID();
         const pipePath = path.join('\\\\.\\pipe\\', pipeName);
         this.server = process.spawn(serverPath, [_session.configuration.entryCobPath, "--debug=" + pipeName, ..._session.configuration.commandLine], {
             cwd: _session.workspaceFolder?.uri.fsPath,
@@ -119,18 +116,26 @@ class CobaltDebugAdapterFactory {
             pty
         });
         this.stdout.show();
-        // this.stdout = this.stdout || vscode.window.createOutputChannel("Cobalt Application");
-        // this.stdout.clear();
-        // this.stdout.show();
-        // this.server.stdout?.on('data', (chunk) => {
-        //     this.stdout?.append(chunk.toString());
-        // });
         // TODO HACK Need to find a better way to wait for the pipe to open on the server
         await new Promise(x => setTimeout(x, 150));
         return new vscode.DebugAdapterNamedPipeServer(pipePath);
     }
     dispose() {
         this.server?.kill();
+    }
+}
+class CobaltDebugAdapterTrackerFactory {
+    createDebugAdapterTracker(session) {
+        return new CobaltDebugAdapterTracker();
+    }
+}
+class CobaltDebugAdapterTracker {
+    onDidSendMessage(message) {
+        // HACK OmniSharp does not expose this field so we must tell vscode that the server
+        //      is in fact sending ANSI output to the Debug Console
+        if (message.command === 'initialize' && message.type === 'response') {
+            message.body.supportsANSIStyling = true;
+        }
     }
 }
 //# sourceMappingURL=dap-client.js.map

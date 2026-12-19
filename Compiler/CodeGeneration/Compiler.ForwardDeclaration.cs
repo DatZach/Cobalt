@@ -123,8 +123,7 @@ namespace Compiler.CodeGeneration
             {
                 function = CurrentModule.AllocateFunction(
                     expression.SymbolName,
-                    expression.SymbolTypeName.Function.CallingConvention,
-                    expression.Token
+                    expression.SymbolTypeName.Function.CallingConvention
                 );
 
                 foreach (var x in expression.SymbolTypeName.Function.Parameters)
@@ -459,7 +458,7 @@ namespace Compiler.CodeGeneration
                         else if (i > 0 && recordType.IsBare && recordType.Type == eRecordType.Tuple)
                             messages.Add(Message.IllegalFieldForBareTuple, expression);
 
-                        recordType.AllocateField(fieldName, fieldType, field.IsFinal, field.GetterExpression != null, field.SetterExpression != null, expression.Token);
+                        recordType.AllocateField(fieldName, fieldType, field.IsFinal, field.GetterExpression != null, field.SetterExpression != null);
                     }
 
                     if (expression.Indexer != null)
@@ -468,7 +467,7 @@ namespace Compiler.CodeGeneration
                         var keyIdent = expression.Indexer.KeyIdentifer;
                         var returnType = ResolveTypeFromTypeName(expression.Indexer.ReturnTypeName, expression);
 
-                        recordType.AllocateIndexer(keyType, keyIdent, returnType, expression.Token);
+                        recordType.AllocateIndexer(keyType, keyIdent, returnType);
                     }
                 }
 
@@ -519,7 +518,7 @@ namespace Compiler.CodeGeneration
 
             if (CurrentContext is RecordType recordType)
             {
-                recordType.AllocateConstructor(expression.Name, parameters, expression.Body == null, expression.Token);
+                recordType.AllocateConstructor(expression.Name, parameters, expression.Body == null);
             }
             else
                 messages.Add(Message.CannotDeclareSymbolHere, expression);
@@ -539,7 +538,7 @@ namespace Compiler.CodeGeneration
             if (CurrentContext is RecordType recordType)
             {
                 var returnType = ResolveTypeFromTypeName(expression.ReturnTypeName, expression);
-                recordType.AllocateDestructor(expression.Name, parameters, returnType, expression.Body == null, expression.Token);
+                recordType.AllocateDestructor(expression.Name, parameters, returnType, expression.Body == null);
             }
             else
                 messages.Add(Message.CannotDeclareSymbolHere, expression);
@@ -572,11 +571,11 @@ namespace Compiler.CodeGeneration
                     if (expression.Operator != null)
                         messages.Add(Message.CannotDeclareSymbolHere, expression);
 
-                    function = recordType.AllocateFunction(expression.Name, expression.Body == null, expression.Token);
+                    function = recordType.AllocateFunction(expression.Name, expression.Body == null);
                 }
                 else if (CurrentContext is Module module)
                 {
-                    function = module.AllocateFunction(expression.Name, expression.CallingConvention, expression.Token);
+                    function = module.AllocateFunction(expression.Name, expression.CallingConvention);
                     function.AttachOperator(expression.Operator);
                 }
                 else
@@ -677,7 +676,7 @@ namespace Compiler.CodeGeneration
             {
                 var fieldType = ResolveTypeFromTypeName(expression.Field.TypeName, expression);
                 if (context is RecordType recordType)
-                    recordType.AllocateField(expression.Field.Name, fieldType, expression.Field.IsFinal, expression.Field.GetterExpression != null, expression.Field.SetterExpression != null, expression.Token);
+                    recordType.AllocateField(expression.Field.Name, fieldType, expression.Field.IsFinal, expression.Field.GetterExpression != null, expression.Field.SetterExpression != null);
                 else
                     messages.Add(Message.CannotDeclareSymbolHere, expression);
             }

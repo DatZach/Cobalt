@@ -83,19 +83,24 @@ namespace Compiler.CodeGeneration
 
         public Storage? Visit(ScriptExpression expression)
         {
+            Storage? storage = null;
+
             contextStack.Push(RootModule);
             contextStack.Push(RootModule.InitializerFunction);
 
             var expressions = expression.Expressions;
             for (int i = 0; i < expressions.Count; ++i)
-                expressions[i].Accept(this);
+            {
+                storage?.Free();
+                storage = expressions[i].Accept(this);
+            }
 
             //CurrentModule.InitializerFunction.Body.Emit(Opcode.Return);
 
             contextStack.Pop();
             contextStack.Pop();
 
-            return null;
+            return storage;
         }
 
         public Storage? Visit(ImportStatement expression)
@@ -541,6 +546,8 @@ namespace Compiler.CodeGeneration
                         var dstSymbol = CurrentContext.FindSymbol(fieldName);
                         CurrentContext.EmitSetForSymbol(dstSymbol);
                         srcStorage?.Free();
+
+                        CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
                     }
 
                     AssignmentRHS = prevAssignmentRHS;
@@ -1855,7 +1862,7 @@ namespace Compiler.CodeGeneration
             }
             else if (candidatesStorage?.Type.Tag is FunctionSignature tagSignature)
             {
-                function = new Function("$anonymous", CurrentModule, this, CallingConvention.Default, false, null);
+                function = new Function("$anonymous", CurrentModule, this, CallingConvention.Default, false);
                 foreach (var y in tagSignature.Parameters)
                     function.AllocateParameter(y.Name, y.Type, y.IsSpread, y.DefaultValue);
                 function.AttachReturnType(tagSignature.ReturnType);
@@ -2080,6 +2087,8 @@ namespace Compiler.CodeGeneration
                     if (mutationStack.Count > 0)
                         mutationStack.Peek().Add(symbol);
 
+                    CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
+
                     return null;
                 }
                 else
@@ -2103,8 +2112,7 @@ namespace Compiler.CodeGeneration
                 CurrentModule,
                 this,
                 CallingConvention.Default,
-                false,
-                null
+                false
             );
 
             contextStack.Push(function);
@@ -2730,8 +2738,7 @@ namespace Compiler.CodeGeneration
                     CurrentModule,
                     this,
                     CallingConvention.Default,
-                    false,
-                    null
+                    false
                 );
 
                 contextStack.Push(function);
@@ -2811,7 +2818,7 @@ namespace Compiler.CodeGeneration
                                 or TokenType.ConditionalAnd or TokenType.ConditionalOr;
         }
 
-        public static Artifact Compile(ScriptExpression ast, MessageCollection messages)
+        public static Compiler Compile(ScriptExpression ast, MessageCollection messages)
         {
             try
             {
@@ -2839,7 +2846,7 @@ namespace Compiler.CodeGeneration
                 // PASS 1 - Compilation
                 // NOTE We must compile all imported scripts before we compile this script; list is in import order
                 Intrinsics.InitializeForPass1(compiler);
-                compiler.FunctionStringError = compiler.RootModule.AllocateFunction("string", CallingConvention.Default, null);
+                compiler.FunctionStringError = compiler.RootModule.AllocateFunction("string", CallingConvention.Default);
                 compiler.FunctionStringError.AllocateParameter("code", CobType.Error, false, null);
                 compiler.FunctionStringError.AttachReturnType(CobType.String);
 
@@ -2896,12 +2903,65 @@ namespace Compiler.CodeGeneration
                         messages.Add(Message.TraitNotFullyImplemented, Token.EndOfStream, string.Join(", ", incompleteTraits));
                 }
 
-                return artifact;
+                return compiler;
             }
             finally
             {
                 stopwatch.Stop();
             }
+        }
+
+        public Function CompileAddendum(Function ctxFunction, ScriptExpression ast)
+        {
+            var jitFunction = new Function(
+                $"fn_jit_{Guid.NewGuid():N}",
+                ctxFunction.Parent,
+                this,
+                CallingConvention.Default,
+                false
+            );
+
+            jitFunction.PushBlockScope();
+            foreach (var parameter in ctxFunction.Parameters)
+                jitFunction.AllocateParameter(parameter.Name, parameter.Type, parameter.IsSpread, null);
+            foreach (var local in ctxFunction.Locals)
+                jitFunction.AllocateLocal(local.Name, local.Type, local.Mutable);
+            jitFunction.ReturnType = CobType.Any;
+
+            ForwardDeclaration.SeenImports.Clear(); // TODO HACK Find a way to remove static state
+            for (var phase = ForwardDeclaration.DeclPhase.Begin;
+                 phase < ForwardDeclaration.DeclPhase.Complete;
+                 ++phase
+            ) {
+                var pass0 = new ForwardDeclaration(phase, this, messages);
+
+                ast.Accept(pass0);
+            }
+
+            contextStack.Push(RootModule);
+            contextStack.Push(RootModule.InitializerFunction);
+            contextStack.Push(jitFunction);
+            var storage = ast.Expressions[0].Accept(this);
+            contextStack.Clear();
+
+            if (storage != null && storage.Operand != Operand.None)
+                jitFunction.Body.Emit(Opcode.Return, storage.Operand);
+            else
+                jitFunction.Body.Emit(Opcode.Return);
+
+
+            // Copy mutations back to context function
+            // TODO Clean this up
+            ctxFunction.PushBlockScope();
+            for (var i = ctxFunction.Locals.Count; i < jitFunction.Locals.Count; i++)
+            {
+                var local = jitFunction.Locals[i];
+                ctxFunction.AllocateLocal(local.Name, local.Type, local.Mutable);
+            }
+
+            ctxFunction.PopBlockScope();
+
+            return jitFunction;
         }
 
         public static long TotalMilliseconds => stopwatch.ElapsedMilliseconds;

@@ -32,6 +32,7 @@ namespace Compiler.Server.Debug.Handlers
         public override Task<TerminateResponse> Handle(TerminateArguments request, CancellationToken cancellationToken)
         {
             debuggerService.Stop();
+            
             return Task.FromResult(new TerminateResponse());
         }
     }
@@ -47,8 +48,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<RestartResponse> Handle(RestartArguments request, CancellationToken cancellationToken)
         {
-            debuggerService.Stop();
-            debuggerService.Start();
+            debuggerService.Restart();
             return Task.FromResult(new RestartResponse());
         }
     }
@@ -101,29 +101,6 @@ namespace Compiler.Server.Debug.Handlers
         }
     }
 
-    internal sealed class StepInTargetsHandler : StepInTargetsHandlerBase
-    {
-        private readonly DebuggerService debuggerService;
-
-        public StepInTargetsHandler(DebuggerService debuggerService)
-        {
-            this.debuggerService = debuggerService;
-        }
-
-        public override Task<StepInTargetsResponse> Handle(StepInTargetsArguments request, CancellationToken cancellationToken)
-        {
-            // TODO Implement
-            return Task.FromResult(new StepInTargetsResponse
-            {
-                Targets = null
-                //Targets = new Container<StepInTarget>(
-                //    new StepInTarget { Id = 0, Label = "Add" },
-                //    new StepInTarget { Id = 1, Label = "string" }
-                //)
-            });
-        }
-    }
-
     internal sealed class StepInHandler : StepInHandlerBase
     {
         private readonly DebuggerService debuggerService;
@@ -167,25 +144,14 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<GotoTargetsResponse> Handle(GotoTargetsArguments request, CancellationToken cancellationToken)
         {
-            //request.Source, request.Line
+            var targets = new List<GotoTarget>();
+            var target = debuggerService.ResolveGoToTarget(request.Source.Path, (int)request.Line);
+            if (target != null)
+                targets.Add(target);
+
             return Task.FromResult(new GotoTargetsResponse
             {
-                Targets = new Container<GotoTarget>(
-                    new GotoTarget
-                    {
-                        Id = 0,
-                        Label = "Line 31",
-                        Line = 31,
-                        InstructionPointerReference = "0"
-                    },
-                    new GotoTarget
-                    {
-                        Id = 1,
-                        Label = "Line 63",
-                        Line = 63,
-                        InstructionPointerReference = "25"
-                    }
-                )
+                Targets = new Container<GotoTarget>(targets)
             });
         }
     }
@@ -201,7 +167,7 @@ namespace Compiler.Server.Debug.Handlers
 
         public override Task<GotoResponse> Handle(GotoArguments request, CancellationToken cancellationToken)
         {
-            debuggerService.GoTo(request.TargetId);
+            debuggerService.GoTo((int)request.TargetId);
 
             return Task.FromResult(new GotoResponse());
         }
