@@ -28,6 +28,18 @@ namespace Compiler.Server.Language
                     .WithHandler<TextDocumentHandler>()
                     .WithHandler<CompletionHandler>();
             });
+
+            // TODO Rename a Text Document
+            // TODO Full Document Sync
+
+            // TODO Go to Definition
+            // TODO Find References
+            // TODO Hover
+            // TODO Semantic Tokens
+            // TODO Code Completion
+            // TODO Pull / Publish Diagnostics, Refresh
+            // TODO Rename
+            // TODO Workspace Symbols
         }
 
         public Task Initialize()

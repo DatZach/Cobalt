@@ -7,7 +7,6 @@ using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using System.Text;
 using Message = Compiler.Ast.Message;
-using Thread = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Thread;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
 namespace Compiler.Server.Debug.Services
