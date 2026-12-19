@@ -22,9 +22,8 @@ namespace Compiler.Server.Debug.Handlers
                 long variablesReference;
                 if (result != null && result.Type == eCobType.Record)
                 {
-                    var variables = debuggerService.ResolveVariables();
-                    variablesReference =
-                        variables.FirstOrDefault(x => x.Name == request.Expression)?.VariablesReference ?? -1;
+                    var variables = debuggerService.ResolveLocals();
+                    variablesReference = variables.FirstOrDefault(x => x.Name == request.Expression)?.VariablesReference ?? 0;
                 }
                 else
                     variablesReference = 0;

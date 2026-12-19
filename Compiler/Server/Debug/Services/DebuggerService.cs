@@ -6,7 +6,6 @@ using Compiler.Lexer;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using System.Text;
-using Microsoft.Extensions.Logging.Abstractions;
 using Message = Compiler.Ast.Message;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
@@ -14,6 +13,10 @@ namespace Compiler.Server.Debug.Services
 {
     internal class DebuggerService
     {
+        public const int VarIndex_None = 0;
+        public const int VarIndex_Registers = 1;
+        public const int VarIndex_Locals = 2;
+
         public ExceptionDetails? LastError { get; private set; }
 
         private bool? signalIsRunning;
@@ -350,7 +353,46 @@ namespace Compiler.Server.Debug.Services
             breakpoints.AddRange(result);
         }
 
-        public IReadOnlyList<Variable> ResolveVariables()
+        public IReadOnlyList<Scope> ResolveVariableScopes()
+        {
+            return new[]
+            {
+                new Scope
+                {
+                    Name = "Locals",
+                    PresentationHint = "locals",
+                    VariablesReference = VarIndex_Locals
+                },
+                new Scope
+                {
+                    Name = "Registers",
+                    PresentationHint = "registers",
+                    VariablesReference = VarIndex_Registers
+                }
+            };
+        }
+
+        public IReadOnlyList<Variable> ResolveVariables(int variableIndex)
+        {
+            if (variableIndex == VarIndex_Registers)
+                return ResolveRegisters();
+            else if (variableIndex == VarIndex_Locals)
+            {
+                var locals = ResolveLocals();
+                locals = locals.Where(x => x.NamedVariables == null).ToList();
+                return locals;
+            }
+            else
+            {
+                var locals = ResolveLocals();
+                locals = locals.Where(x => x.NamedVariables == variableIndex).ToList();
+                return locals;
+            }
+
+            return Array.Empty<Variable>();
+        }
+
+        public IReadOnlyList<Variable> ResolveRegisters()
         {
             if (vm == null)
                 return Array.Empty<Variable>();
@@ -361,14 +403,47 @@ namespace Compiler.Server.Debug.Services
 
             var result = new List<Variable>();
 
+            result.Add(new Variable
+            {
+                Name = "IP",
+                Value = ResolveInstructionPointerReference(frame, frame.IP) ?? "<unset>"
+            });
+
+            for (var i = 0; i < frame.Registers.Length; i++)
+            {
+                var register = frame.Registers[i];
+                result.Add(new Variable { Name = $"r{i}", Value = register?.ToValueString() ?? "<unset>" });
+            }
+
+            return result;
+        }
+
+        public IReadOnlyList<Variable> ResolveLocals()
+        {
+            if (vm == null)
+                return Array.Empty<Variable>();
+
+            var frame = vm.PeekFrame();
+            if (frame == null)
+                return Array.Empty<Variable>();
+
+            // TODO Resolve value string for properties
+
+            var result = new List<Variable>();
+
             var dives = new Stack<(int Index, CodeGeneration.Artifacts.Variable Value)>();
-            var variablesReference = 1;
+            var variablesReference = VarIndex_Locals;
 
             foreach (var argument in frame.Arguments.Where(x => x != null))
             {
-                var referenceIndex = argument.Type == eCobType.Record ? variablesReference++ : -1;
-                if (referenceIndex != -1)
+                int referenceIndex;
+                if (argument.Type == eCobType.Record)
+                {
+                    referenceIndex = ++variablesReference;
                     dives.Push((referenceIndex, argument));
+                }
+                else
+                    referenceIndex = VarIndex_None;
 
                 result.Add(new Variable
                 {
@@ -381,9 +456,14 @@ namespace Compiler.Server.Debug.Services
 
             foreach (var local in frame.Locals.Where(x => x != null))
             {
-                var referenceIndex = local.Type == eCobType.Record ? variablesReference++ : -1;
-                if (referenceIndex != -1)
+                int referenceIndex;
+                if (local.Type == eCobType.Record)
+                {
+                    referenceIndex = ++variablesReference;
                     dives.Push((referenceIndex, local));
+                }
+                else
+                    referenceIndex = VarIndex_None;
 
                 result.Add(new Variable
                 {
@@ -402,9 +482,14 @@ namespace Compiler.Server.Debug.Services
                     var member = dive.Value.RecordValue[i];
                     var memberMeta = dive.Value.Type.TagRecord!.FindField(i);
 
-                    var referenceIndex = member.Type == eCobType.Record ? variablesReference++ : -1;
-                    if (referenceIndex != -1)
+                    int referenceIndex;
+                    if (member.Type == eCobType.Record)
+                    {
+                        referenceIndex = ++variablesReference;
                         dives.Push((referenceIndex, member));
+                    }
+                    else
+                        referenceIndex = VarIndex_None;
 
                     result.Add(new Variable
                     {
@@ -412,7 +497,7 @@ namespace Compiler.Server.Debug.Services
                         Type = member.Type.ToString(),
                         Value = member.ToValueString(),
                         VariablesReference = referenceIndex,
-                        IndexedVariables = dive.Index
+                        NamedVariables = dive.Index
                     });
                 }
             }
@@ -475,15 +560,17 @@ namespace Compiler.Server.Debug.Services
             if (jitFunction == null || messages.HasErrors)
                 throw new Exception(messages.ToString());
 
+            var oldUserPanicCallback = vm.UserPanicCallback;
+            exceptionFilters.Add("*");
             try
             {
-                exceptionFilters.Add("*");
                 var result = vm.ExecuteFunctionInFrame(jitFunction);
                 return result;
             }
             finally
             {
                 exceptionFilters.Remove("*");
+                vm.UserPanicCallback = oldUserPanicCallback;
             }
 
             int IndexOf(IReadOnlyList<CodeGeneration.Artifacts.Variable> list, string name)

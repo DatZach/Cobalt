@@ -138,6 +138,8 @@ namespace Compiler.CodeGeneration.Artifacts
         {
             if (Type.TagRecord != null && Type.Name == "string")
                 return '"' + Encoding.UTF8.GetString(RecordValue[0].BufferValue).TrimEnd('\0') + '"';
+            else if (Value is byte[] bufferValue)
+                return "[ " + string.Join(", ", bufferValue) + " ]";
             else if (Type.TagRecord != null)
             {
                 var record = Type.TagRecord;

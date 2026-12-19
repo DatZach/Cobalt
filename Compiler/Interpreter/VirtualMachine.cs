@@ -16,7 +16,7 @@ namespace Compiler.Interpreter
 
         public IReadOnlyCollection<Frame> Stack => stack;
 
-        private Function? userPanicCallback;
+        public Function? UserPanicCallback { get; set; }
 
         private readonly Stack<Frame> stack;
         private readonly NativeLibrariesProxy nativeLibrariesProxy;
@@ -529,7 +529,7 @@ namespace Compiler.Interpreter
                     case Opcode.SetPanicHandler:
                     {
                         var a = ReadOperand(inst.A!);
-                        userPanicCallback = a.Type == eCobType.Nil ? null : a.Value as Function;
+                        UserPanicCallback = a.Type == eCobType.Nil ? null : a.Value as Function;
                         break;
                     }
                     default:
@@ -611,13 +611,13 @@ namespace Compiler.Interpreter
                     )?.Name ?? $"(UNKNOWN; {errorCode})";
                 }
 
-                if (userPanicCallback != null)
+                if (UserPanicCallback != null)
                 {
                     // USER HANDLER
-                    var cb = userPanicCallback;
+                    var cb = UserPanicCallback;
                     try
                     {
-                        userPanicCallback = null;
+                        UserPanicCallback = null;
 
                         ExecuteFunction(cb, new[]
                         {
@@ -628,7 +628,7 @@ namespace Compiler.Interpreter
                     catch { /* Second Chance exception, fall through to default handler */ }
                     finally
                     {
-                        userPanicCallback = cb;
+                        UserPanicCallback = cb;
                     }
                 }
                 else
