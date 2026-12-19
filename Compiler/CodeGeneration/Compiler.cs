@@ -546,6 +546,8 @@ namespace Compiler.CodeGeneration
                         var dstSymbol = CurrentContext.FindSymbol(fieldName);
                         CurrentContext.EmitSetForSymbol(dstSymbol);
                         srcStorage?.Free();
+
+                        CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
                     }
 
                     AssignmentRHS = prevAssignmentRHS;
@@ -2084,6 +2086,8 @@ namespace Compiler.CodeGeneration
 
                     if (mutationStack.Count > 0)
                         mutationStack.Peek().Add(symbol);
+
+                    CurrentFunction.Body.EmitDebugStepBoundary(expression, eInstructionBoundary.Statement);
 
                     return null;
                 }

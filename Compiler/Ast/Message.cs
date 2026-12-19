@@ -125,8 +125,6 @@ namespace Compiler.Ast
         {
             var sb = new StringBuilder();
 
-            int preambleLineCount = Program.PreambleSource.Count(x => x == '\n');
-
             int errorCount = 0;
             int warnCount = 0;
             int suggestionCount = 0;
@@ -185,7 +183,7 @@ namespace Compiler.Ast
                 {
                     var lineIndex = i;
                     if (startToken.Filename == Program.Config.EntrySourceFilePath)
-                        lineIndex -= preambleLineCount;
+                        lineIndex -= Program.PreambleLineCount;
                     var line = FileSystem.GetLine(startToken.Filename, lineIndex) ?? "(missing line)";
 
                     sb.Append("\x1b[0;96m");

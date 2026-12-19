@@ -7,6 +7,7 @@ using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using System.Text;
 using Message = Compiler.Ast.Message;
+using Thread = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Thread;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
 namespace Compiler.Server.Debug.Services
@@ -24,6 +25,7 @@ namespace Compiler.Server.Debug.Services
         private SteppingDirection singleStepDirection;
         private int singleStepFrameDepth;
         private VirtualMachine? vm;
+        private Task? vmTask;
         private Artifact? artifact;
         private CodeGeneration.Compiler? compiler;
 
@@ -78,7 +80,7 @@ namespace Compiler.Server.Debug.Services
                 vm.OnExceptionOccurred += VirtualMachine_OnExceptionOccurred;
                 vm.PushFrame(artifact.EntryFunction, new List<CodeGeneration.Artifacts.Variable>(), null);
 
-                Task.Factory.StartNew(Task_VirtualMachine);
+                vmTask = Task.Factory.StartNew(Task_VirtualMachine);
             }
         }
 
@@ -125,6 +127,7 @@ namespace Compiler.Server.Debug.Services
                         while (signalIsRunning != true)
                             System.Threading.Thread.Sleep(1);
 
+                        debugServer.Interface.SendTerminated(new TerminatedEvent());
                         vm = null;
                         break;
                     }
@@ -197,8 +200,6 @@ namespace Compiler.Server.Debug.Services
                         debugServer.Interface.SendStopped(new StoppedEvent { AllThreadsStopped = true });
                 }
             }
-
-            debugServer.Interface.SendTerminated(new TerminatedEvent());
         }
 
         private void VirtualMachine_OnExceptionOccurred(string errorName, string stackTrace, Exception? nativeException)
@@ -256,6 +257,10 @@ namespace Compiler.Server.Debug.Services
         {
             signalIsRunning = false;
             vm = null;
+
+            while (vmTask != null && !vmTask.IsCompleted)
+                System.Threading.Thread.Sleep(1);
+
             Start();
         }
 
@@ -518,7 +523,7 @@ namespace Compiler.Server.Debug.Services
 
         public CodeGeneration.Artifacts.Variable? Evaluate(string expression, int frameId)
         {
-            if (vm == null || artifact == null)
+            if (vm == null || artifact == null || compiler == null)
                 return null;
 
             int idx;
@@ -535,14 +540,24 @@ namespace Compiler.Server.Debug.Services
 
 
             // JIT EVALUATE
+            const string DebugEvalFilename = "<debug-eval>";
+
             var messages = new MessageCollection();
 
             Function? jitFunction;
             try
             {
-                var source = "=> " + expression;
-                FileSystem.OpenDocument("<debug-evaluate>", source);
-                var tokens = Tokenizer.Tokenize(source, "<debug-evaluate>", messages);
+                var source = expression;
+
+                FileSystem.OpenDocument(DebugEvalFilename, source);
+                var tokens = Tokenizer.Tokenize(source, DebugEvalFilename, messages);
+                if (tokens.Count > 0 && !Tokenizer.IsKeyword(tokens[0].Type))
+                {
+                    tokens = new[] { new Token(TokenType.FatArrow, "=>", DebugEvalFilename, 0, 0) }
+                             .Concat(tokens)
+                             .ToList();
+                }
+                
                 var ast = Parser.Parse(tokens, messages);
                 jitFunction = compiler.CompileAddendum(frame.Function, ast);
             }
@@ -731,14 +746,12 @@ namespace Compiler.Server.Debug.Services
         ) {
             public bool IsTriggered(VirtualMachine.Frame frame)
             {
-                var preambleLines = 1; // TODO Implement, obviously
-
                 var token = frame.Function.Body.Instructions[frame.IP].DebugSymbol?.StartToken;
                 if (token == null)
                     return false;
 
                 if (!Path.Equals(token.Filename, StringComparison.OrdinalIgnoreCase)
-                ||  Line != token.Line - preambleLines)
+                ||  Line != token.Line - Program.PreambleLineCount + 1)
                     return false;
 
                 if (Condition != null)

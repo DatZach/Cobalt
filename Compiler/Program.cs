@@ -22,6 +22,8 @@ namespace Compiler
 
         internal static string PreambleSource { get; private set; }
 
+        internal static int PreambleLineCount { get; private set; }
+
         private static Stopwatch swCompiler;
         private static Stopwatch swRuntime;
 
@@ -63,6 +65,7 @@ namespace Compiler
             LibraryDirectory = Config.LibraryDirectory ?? Path.Combine(Path.GetDirectoryName(asm.Location), "Library");
 
             PreambleSource = Config.PreambleSource ?? $"import Library;{Environment.NewLine}{Environment.NewLine}";
+            PreambleLineCount = PreambleSource.Count(x => x == '\n');
         }
 
         public static void DoCompileAndRun()

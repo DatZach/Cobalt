@@ -81,11 +81,7 @@ namespace Compiler.CodeGeneration.Artifacts
             }
             else
             {
-                // TODO Account for preamble
-                // TODO .Count is O(n), could be improved
-                var preambleLines = 1;
-                
-                startLine = startToken.Line - preambleLines;
+                startLine = startToken.Line - Program.PreambleLineCount + 1;
                 startColumn = startToken.Column + 1;
                 if (endToken == null
                 ||  Body.Instructions.Count(x => x.DebugSymbol?.StartToken.Line == startToken.Line) == 1)
@@ -95,7 +91,7 @@ namespace Compiler.CodeGeneration.Artifacts
                 }
                 else
                 {
-                    endLine = endToken.Line - preambleLines;
+                    endLine = endToken.Line - Program.PreambleLineCount + 1;
                     endColumn = endToken.Column + endToken.Value.Length + 1;
                 }
 
