@@ -21,11 +21,13 @@ export async function activate(context: vscode.ExtensionContext) {
             .then(_ => undefined);
     }
 
+    const pipeName = config.lspPipeName || crypto.randomUUID();
+
     const serverPath = path.join(serverDirectory, 'Compiler.exe');
     const serverOptions: ServerOptions = {
         command: serverPath,
         transport: TransportKind.stdio,
-        args: ["--language-server"],
+        args: ["--language-server=" + pipeName],
         options: {
             cwd: serverDirectory
         }

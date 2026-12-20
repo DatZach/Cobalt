@@ -35,7 +35,7 @@ namespace Compiler
             string? pipeName = null;
             if (args.Length == 0)
                 mode = eRunMode.REPL;
-            else if (OptionalArgument("--language-server", false))
+            else if ((pipeName = OptionalArgument<string?>("--language-server")) != null)
                 mode = eRunMode.LanguageServer;
             else if ((pipeName = OptionalArgument<string?>("--debug")) != null)
                 mode = eRunMode.DebugServer;
@@ -75,7 +75,7 @@ namespace Compiler
         public static void PrintHelp()
         {
             PrintHeader();
-            Console.WriteLine("\t[SourceFile] [--server]"); // TODO Improve
+            //Console.WriteLine("\t[SourceFile] [--server]"); // TODO Improve
         }
 
         public static void PrintHeader()

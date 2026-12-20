@@ -2,8 +2,9 @@
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Lexer;
 using OmniSharp.Extensions.LanguageServer.Protocol;
-using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
+using System.Collections.Concurrent;
+using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using MessageType = Compiler.Ast.MessageType;
 using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
 
@@ -11,13 +12,41 @@ namespace Compiler.Server.Language.Services
 {
     internal sealed class CompilerService
     {
-        public Artifact? Artifact { get; private set; }
+        //public IReadOnlyDictionary<DocumentUri, Workspace> Workspaces => workspaces;
+
+        private readonly Dictionary<DocumentUri, Workspace> workspaces;
+        private readonly ConcurrentQueue<DocumentUri> parseQueue;
+        private readonly AutoResetEvent parseDebounceSemaphore;
+        private DateTime parseDebounceTimestamp;
 
         private readonly CobLanguageServer languageServer;
 
         public CompilerService(CobLanguageServer languageServer)
         {
             this.languageServer = languageServer;
+
+            workspaces = new Dictionary<DocumentUri, Workspace>();
+            parseQueue = new ConcurrentQueue<DocumentUri>();
+            parseDebounceSemaphore = new AutoResetEvent(false);
+        }
+
+        public void Initialize()
+        {
+            Task.Factory.StartNew(Task_WorkspaceParse);
+        }
+
+        public void OpenWorkspace(DocumentUri uri)
+        {
+            if (workspaces.ContainsKey(uri))
+                return;
+
+            var workspace = new Workspace(uri, languageServer);
+            workspaces.Add(uri, workspace);
+        }
+
+        public void CloseWorkspace(DocumentUri uri)
+        {
+            workspaces.Remove(uri);
         }
 
         public void OpenDocument(DocumentUri uri, string content)
@@ -26,7 +55,7 @@ namespace Compiler.Server.Language.Services
 
             FileSystem.OpenDocument(path, content);
 
-            ParseSingle(uri);
+            EnqueueParse(uri);
         }
 
         public void CloseDocument(DocumentUri uri)
@@ -38,20 +67,98 @@ namespace Compiler.Server.Language.Services
         public void ChangeDocument(DocumentUri uri, Container<TextDocumentContentChangeEvent> changes)
         {
             var path = uri.GetFileSystemPath();
+
             foreach (var change in changes)
                 FileSystem.ChangeDocument(path, change.Text, change.Range);
 
-            ParseSingle(uri);
+            EnqueueParse(uri);
         }
 
-        private void ParseSingle(DocumentUri uri)
+        private void EnqueueParse(DocumentUri uri)
         {
-            var path = uri.GetFileSystemPath();
+            parseQueue.Enqueue(uri);
+            parseDebounceTimestamp = DateTime.UtcNow;
+            parseDebounceSemaphore.Set();
+        }
 
-            var messages = new MessageCollection();
+        public Workspace? ResolveWorkspaceForDocumentUri(DocumentUri uri)
+        {
+            return workspaces.Values.FirstOrDefault(x => x.IsPathRootedInWorkspace(uri));
+        }
+
+        private void Task_WorkspaceParse()
+        {
+            const int DebounceMs = 150;
+
+            while (true)
+            {
+                parseDebounceSemaphore.WaitOne();
+
+                while ((DateTime.UtcNow - parseDebounceTimestamp).Milliseconds < DebounceMs)
+                    Thread.Sleep(1); // Task.Delay?
+                
+                parseDebounceSemaphore.Reset();
+
+                var targetWorkspaces = new HashSet<Workspace>();
+                while (parseQueue.TryDequeue(out var documentUri))
+                {
+                    var workspace = ResolveWorkspaceForDocumentUri(documentUri);
+                    if (workspace != null)
+                        targetWorkspaces.Add(workspace);
+                }
+
+                foreach (var workspace in targetWorkspaces)
+                    workspace.Parse();
+            }
+        }
+
+        // TODO Changes to any Document recompiles a single root (debounced), the resulting ASTs, and Tokens per
+        //      file are cached for later use. The workspace Artifact is cached too. Then DispatchDiagnostics
+        //      dispatches for the whole workspace. Single files (not associated with a larger codebase) are
+        //      associated with a workspace with 1 file (themselves).
+        //      The new functions ParseWorkspace(DocumentUri entryUri) and
+        //      ResolveWorkspaceEntryFileViaDependencyUri(DocumentUri fileUri) replace ParseSingle() and call DispatchMessages()
+        //      CompilerService tracks open workspaces and their containing files
+    }
+
+    internal sealed class Workspace
+    {
+        public string RootDirectory { get; }
+
+        public string? EntrySourceFilePath { get; private set; }
+
+        public Artifact? Artifact { get; private set; }
+
+        private readonly MessageCollection messages;
+        private readonly CobLanguageServer languageServer;
+
+        public Workspace(DocumentUri rootDirectoryUri, CobLanguageServer languageServer)
+        {
+            RootDirectory = Path.GetFullPath(rootDirectoryUri.GetFileSystemPath());
+            this.languageServer = languageServer;
+
+            messages = new MessageCollection();
+        }
+
+        public bool IsPathRootedInWorkspace(DocumentUri uri)
+        {
+            var path = Path.GetFullPath(uri.GetFileSystemPath());
+            return path.StartsWith(RootDirectory, StringComparison.OrdinalIgnoreCase);
+        }
+
+        public void Parse()
+        {
+            messages.Clear();
+
+            ResolveEntrySourceFilePath();
+
+            // TODO Implement support for single-file workspaces
+            if (EntrySourceFilePath == null)
+                return;
 
             try
             {
+                var path = EntrySourceFilePath;
                 var source = Program.PreambleSource + FileSystem.ReadAllText(path);
                 var tokens = Tokenizer.Tokenize(source, path, messages);
                 var ast = Parser.Parse(tokens, messages);
@@ -68,12 +175,24 @@ namespace Compiler.Server.Language.Services
                 Artifact = null;
             }
 
-            DispatchDiagnosticsFromMessage(messages);
+            DispatchDiagnostics();
         }
 
-        private void DispatchDiagnosticsFromMessage(MessageCollection messages)
+        private void DispatchDiagnostics()
         {
             var allDiagnostics = new Dictionary<string, List<Diagnostic>>();
+
+            // ALL WORKSPACE DOCUMENTS
+            foreach (var documentPath in FileSystem.GetOpenDocumentPaths())
+            {
+                var documentPathUri = new DocumentUri("file", null, documentPath, null, null);
+                if (IsPathRootedInWorkspace(documentPathUri))
+                {
+                    allDiagnostics[documentPath] = new List<Diagnostic>();
+                }
+            }
+
+            // DOCUMENTS WITH MESSAGES
             foreach (var message in messages)
             {
                 if (!allDiagnostics.TryGetValue(message.StartToken.Filename, out var diagnostics))
@@ -98,11 +217,10 @@ namespace Compiler.Server.Language.Services
 
                 // HACK TODO Not always true...
                 //if (message.StartToken.Filename == Program.Config.EntrySourceFilePath)
-                if (true)
+                if (message.StartToken.Filename == EntrySourceFilePath)
                 {
-                    int preambleLineCount = Program.PreambleSource.Count(x => x == '\n');
-                    startLine -= preambleLineCount - 1;
-                    endLine -= preambleLineCount - 1;
+                    startLine -= Program.PreambleLineCount - 1;
+                    endLine -= Program.PreambleLineCount - 1;
                 }
 
                 startLine = Math.Max(startLine, 1);
@@ -125,13 +243,28 @@ namespace Compiler.Server.Language.Services
                 });
             }
 
-            foreach (var x in allDiagnostics)
+            // DISPATCH
+            foreach (var diagnostics in allDiagnostics)
             {
                 languageServer.Interface.TextDocument.PublishDiagnostics(new PublishDiagnosticsParams
                 {
-                    Uri = new DocumentUri("file", null, x.Key, null, null),
-                    Diagnostics = x.Value
+                    Uri = new DocumentUri("file", null, diagnostics.Key, null, null),
+                    Diagnostics = diagnostics.Value
                 });
+            }
+        }
+
+        private void ResolveEntrySourceFilePath()
+        {
+            foreach (var path in Directory.GetFiles(RootDirectory, "*.cob", SearchOption.AllDirectories))
+            {
+                var content = FileSystem.ReadAllText(path);
+
+                if (content.Contains("artifact"))
+                {
+                    EntrySourceFilePath = Path.GetFullPath(path);
+                    break;
+                }
             }
         }
     }

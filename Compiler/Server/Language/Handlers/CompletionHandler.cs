@@ -29,7 +29,8 @@ namespace Compiler.Server.Language.Handlers
         {
             var items = new List<CompletionItem>();
 
-            var artifact = compilerService.Artifact;
+            var workspace = compilerService.ResolveWorkspaceForDocumentUri(request.TextDocument.Uri);
+            var artifact = workspace?.Artifact;
             if (artifact != null)
             {
                 // TODO Resolve ctx at cursor position

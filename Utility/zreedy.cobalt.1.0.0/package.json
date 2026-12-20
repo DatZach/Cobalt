@@ -110,6 +110,16 @@
 					"type": "string",
 					"default": "X:\\Cobalt\\Compiler\\bin\\Debug\\net6.0",
 					"description": "Directory where the Cobalt Toolchain exists"
+				},
+				"cobalt.lspPipeName": {
+					"type": "string",
+					"default": null,
+					"description": "DEBUG - Pipe to use for communication with the LSP Server"
+				},
+				"cobalt.dapPipeName": {
+					"type": "string",
+					"default": null,
+					"description": "DEBUG - Pipe to use for communication with the DAP Server"
 				}
 			}
 		}]

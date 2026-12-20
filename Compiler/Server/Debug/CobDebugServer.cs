@@ -58,8 +58,9 @@ namespace Compiler.Server.Debug
             return server.Initialize(CancellationToken.None);
         }
 
-        public void Shutdown()
+        public void Shutdown(int exitCode)
         {
+            Environment.ExitCode = exitCode;
             serverStopped.SetResult(true);
         }
 
