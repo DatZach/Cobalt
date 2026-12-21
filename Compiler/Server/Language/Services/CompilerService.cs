@@ -12,8 +12,6 @@ namespace Compiler.Server.Language.Services
 {
     internal sealed class CompilerService
     {
-        //public IReadOnlyDictionary<DocumentUri, Workspace> Workspaces => workspaces;
-
         private readonly Dictionary<DocumentUri, Workspace> workspaces;
         private readonly ConcurrentQueue<DocumentUri> parseQueue;
         private readonly AutoResetEvent parseDebounceSemaphore;
@@ -111,14 +109,6 @@ namespace Compiler.Server.Language.Services
                     workspace.Parse();
             }
         }
-
-        // TODO Changes to any Document recompiles a single root (debounced), the resulting ASTs, and Tokens per
-        //      file are cached for later use. The workspace Artifact is cached too. Then DispatchDiagnostics
-        //      dispatches for the whole workspace. Single files (not associated with a larger codebase) are
-        //      associated with a workspace with 1 file (themselves).
-        //      The new functions ParseWorkspace(DocumentUri entryUri) and
-        //      ResolveWorkspaceEntryFileViaDependencyUri(DocumentUri fileUri) replace ParseSingle() and call DispatchMessages()
-        //      CompilerService tracks open workspaces and their containing files
     }
 
     internal sealed class Workspace
@@ -215,8 +205,6 @@ namespace Compiler.Server.Language.Services
                     endColumn = message.EndToken.Column + message.EndToken.Value.Length;
                 }
 
-                // HACK TODO Not always true...
-                //if (message.StartToken.Filename == Program.Config.EntrySourceFilePath)
                 if (message.StartToken.Filename == EntrySourceFilePath)
                 {
                     startLine -= Program.PreambleLineCount - 1;

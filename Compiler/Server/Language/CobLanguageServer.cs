@@ -29,20 +29,12 @@ namespace Compiler.Server.Language
                     .WithHandler<DidChangeWorkspaceFoldersHandle>()
                     .WithHandler<TextDocumentHandler>()
                     .WithHandler<CompletionHandler>()
+                    .WithHandler<HoverHandler>()
+                    .WithHandler<ReferencesHandler>()
+                    .WithHandler<SemanticTokensHandler>()
+                    .WithHandler<WorkspaceSymbolsHandler>()
                     .OnInitialized(LanguageServer_OnInitialized);
             });
-
-            // TODO Rename a Text Document
-            // TODO Full Document Sync
-
-            // TODO Go to Definition
-            // TODO Find References
-            // TODO Hover
-            // TODO Semantic Tokens
-            // TODO Code Completion
-            // TODO Pull / Publish Diagnostics, Refresh
-            // TODO Rename
-            // TODO Workspace Symbols
         }
 
         public Task Initialize()
@@ -76,26 +68,4 @@ namespace Compiler.Server.Language
             return Task.CompletedTask;
         }
     }
-
-    //internal sealed class A : DidRenameFilesHandlerBase
-    //{
-    //    public override Task<Unit> Handle(DidRenameFilesParams request, CancellationToken cancellationToken)
-    //    {
-    //        throw new NotImplementedException();
-    //    }
-
-    //    protected override DidRenameFilesRegistrationOptions CreateRegistrationOptions(
-    //        FileOperationsWorkspaceClientCapabilities capability,
-    //        ClientCapabilities clientCapabilities
-    //    )
-    //    {
-    //        return new DidRenameFilesRegistrationOptions
-    //        {
-    //            Filters = new Container<FileOperationFilter>(new FileOperationFilter
-    //            {
-    //                Pattern = new FileOperationPattern { }
-    //            })
-    //        };
-    //    }
-    //}
 }
