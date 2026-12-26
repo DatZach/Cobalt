@@ -82,7 +82,7 @@ namespace Compiler.Ast
                 if (endToken.Type != TokenType.RightBrace)
                     Messages.Add(Message.MissingClosingBrace, token);
 
-                return new BlockExpression(token, expressions);
+                return new BlockExpression(token, endToken, expressions);
             }
 
             return ParseStatement();

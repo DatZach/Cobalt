@@ -195,7 +195,13 @@ namespace Compiler.CodeGeneration
         {
             Module module;
             if (phase == DeclPhase.Modules)
+            {
                 module = CurrentModule.FindOrAllocateModule(expression.Name);
+                if (expression.Block != null)
+                    module.AttachDebugMetadata(expression.Block);
+                else
+                    ; // TODO Attach for entire file somehow (script expression)
+            }
             else if (phase > DeclPhase.Modules)
                 module = CurrentModule.FindModule(expression.Name)!;
             else
@@ -599,6 +605,9 @@ namespace Compiler.CodeGeneration
                 function.AttachReturnType(returnType);
 
                 contextStack.Pop();
+
+                if (expression.Body != null)
+                    function.AttachDebugMetadata(expression.Body);
             }
             else if (phase >= DeclPhase.Fields)
             {

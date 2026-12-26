@@ -852,8 +852,6 @@ namespace Compiler.CodeGeneration.Artifacts
                 return Bust(Error).ToString() + '!';
             if (HasNilFlag)
                 return Bust(Nil).ToString() + '?';
-            if (Name != null)
-                return Name;
 
             switch (Type)
             {
@@ -881,11 +879,17 @@ namespace Compiler.CodeGeneration.Artifacts
                 case eCobType.Record:
                 case eCobType.Function:
                 case eCobType.Module:
-                    return (Tag?.ToString() ?? $"(NULL {Type.ToString()})") + (IsConst ? "^" : "");
-
                 case eCobType.Distinct:
-                    return "(distinct)";
+                {
+                    var value = Tag?.ToString();
+                    value ??= Name;
+                    value ??= Type.ToString();
 
+                    if (IsConst)
+                        value += "^";
+
+                    return value;
+                }
                 case eCobType.None:
                     return "(none)";
 

@@ -27,6 +27,8 @@ namespace Compiler.CodeGeneration.Artifacts
             }
         }
 
+        public DebugSymbolMetadata? Metadata { get; private set; }
+
         private readonly List<Module> modules;
         private readonly List<RecordType> recordTypes;
         private readonly List<CobType> distinctTypes;
@@ -305,5 +307,23 @@ namespace Compiler.CodeGeneration.Artifacts
         bool ISymbol.Mutable => false;
 
         public bool IsVisibleTo(IScopeContext? context) => Compiler.IsSymbolVisible(context, Parent, Name);
+
+        public void AttachDebugMetadata(Expression expression)
+        {
+            Metadata = new() // TODO Rename to "DebugMetadata"?
+            {
+                Description = "Test description!",
+                Parameters = new Dictionary<string, string>
+                {
+                    ["foo"] = "Some description about `foo`",
+                    ["bar"] = "Some description about `bar`"
+                },
+                Return = "Some description of the return value",
+                IsDeprecated = true,
+                Ignore = false,
+                StartToken = expression.StartToken,
+                EndToken = expression.EndToken
+            };
+        }
     }
 }
