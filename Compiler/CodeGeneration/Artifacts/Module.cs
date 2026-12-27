@@ -117,7 +117,7 @@ namespace Compiler.CodeGeneration.Artifacts
             compiler.Types.Add(subType);
 
             if (superType.TagRecord != null && superType.TagRecord.IsAnonymous && superType.TagRecord.Alias == null)
-                superType.TagRecord.Alias = name + '\'';
+                superType.TagRecord.Alias = name;// + '\'';
 
             return subType;
         }

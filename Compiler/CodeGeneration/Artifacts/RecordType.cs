@@ -603,8 +603,7 @@ namespace Compiler.CodeGeneration.Artifacts
             return true;
         }
 
-        public override string ToString() => (Alias?.Replace('\'', '*') ?? Name)
-                                           + (Type == eRecordType.Tuple ? " ( ... )" : " { ... }");
+        public override string ToString() => (Alias ?? Name);
     }
 
     internal enum eRecordType

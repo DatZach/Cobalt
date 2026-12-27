@@ -455,8 +455,27 @@ namespace Compiler.CodeGeneration.Artifacts
         public override string ToString()
         {
             var sb = new StringBuilder(80);
-            sb.Append("function "); // TODO ??
+            if (IsConstructor)
+                sb.Append("construct ");
+            else if (IsDestructor)
+                sb.Append("destruct ");
+            else
+                sb.Append("function ");
+            
+            if (CallingConvention == CallingConvention.ThisCall)
+            {
+                sb.Append((Parent as RecordType)?.Alias ?? Parent.Name);
+                sb.Append('.');
+            }
+
             sb.Append(Name);
+            
+            foreach (var x in generics)
+            {
+                sb.Append('`');
+                sb.Append(x.Name);
+            }
+            
             sb.Append('(');
             for (var i = CallingConvention == CallingConvention.ThisCall ? 1 : 0; i < Parameters.Count; ++i)
             {
@@ -479,7 +498,7 @@ namespace Compiler.CodeGeneration.Artifacts
                 sb.Append(ReturnType);
             }
             
-            if (CallingConvention != CallingConvention.Default)
+            if (CallingConvention != CallingConvention.Default && CallingConvention != CallingConvention.ThisCall)
             {
                 sb.Append(", ");
                 sb.Append(CallingConvention.ToString().ToLowerInvariant());

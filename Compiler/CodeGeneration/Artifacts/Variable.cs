@@ -856,7 +856,7 @@ namespace Compiler.CodeGeneration.Artifacts
             switch (Type)
             {
                 case eCobType.Union:
-                    return string.Join("|", UnionedTypes!.Select(x => x.ToString()));
+                    return string.Join(" | ", UnionedTypes!.Select(x => x.ToString()));
 
                 case eCobType.Signed:
                     return Size == SizeUnadorned ? "int" : Size == SizePlatformSpecified ? "s" : $"s{Size}";
@@ -881,14 +881,20 @@ namespace Compiler.CodeGeneration.Artifacts
                 case eCobType.Module:
                 case eCobType.Distinct:
                 {
-                    var value = Tag?.ToString();
-                    value ??= Name;
-                    value ??= Type.ToString();
+                    var result = Name;
+                    result ??= Tag?.ToString();
+                    result ??= '(' + Type.ToString().ToLowerInvariant() + ')';
+
+                    //if (TagRecord != null)
+                    //    result += TagRecord.Type == eRecordType.Tuple ? " ( ... )" : " { ... }";
+
+                    //if (Refinement != null)
+                    //    result += " : ...";
 
                     if (IsConst)
-                        value += "^";
+                        result += "^";
 
-                    return value;
+                    return result;
                 }
                 case eCobType.None:
                     return "(none)";

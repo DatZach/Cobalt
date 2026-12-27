@@ -65,9 +65,11 @@ namespace Compiler.Server.Language.Handlers
                     }
 
                     if (symbol is CobType symCobType)
-                        context = symCobType.TagRecord as IScopeContext;
+                        context = symCobType.TagRecord;
                     else if (symbol is IScopeContext symScopeContext)
                         context = symScopeContext;
+                    else if (symbol is Variable symVariable)
+                        context = symVariable.Type.TagRecord;
                     else
                         break;
                 }
@@ -220,9 +222,31 @@ namespace Compiler.Server.Language.Handlers
 
         private void BuildCobTypeHoverContents(StringBuilder sb, CobType cobType)
         {
+            var lhsTypeName = cobType.Name;
+            var rhsTypeName = ToPrettyString(cobType);
+            
             sb.AppendLine("```cobalt");
-            sb.AppendLine($"type {cobType.Name} = {cobType.ToString()}");
+            sb.AppendLine($"type {lhsTypeName} = {rhsTypeName}");
             sb.AppendLine("```");
+
+            return;
+
+            static string ToPrettyString(CobType? cobType)
+            {
+                if (cobType == null)
+                    return "(null)";
+                else if (cobType.Type == eCobType.Record && cobType.TagRecord != null)
+                    return cobType.TagRecord.Type == eRecordType.Tuple ? "( ... )" : "{ ... }";
+                else if (cobType == eCobType.Distinct)
+                {
+                    var result = cobType.Parent?.Name ?? ToPrettyString(cobType.Parent);
+                    if (cobType.Refinement != null)
+                        result += " : ...";
+                    return result;
+                }
+                else
+                    return cobType.ToString();
+            }
         }
 
         private static IScopeContext? ResolveContextAtPosition(Workspace workspace, DocumentUri documentUri, Position position)
