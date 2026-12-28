@@ -38,6 +38,7 @@ namespace Compiler.Lexer
     public enum TokenType
     {
         [Description("/**")] MetaComment,
+        [Description("<type-name>")] TypeName,
 
         [Description("identifier")] Identifier,
         [Description("number")] Number,

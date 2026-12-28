@@ -126,7 +126,7 @@ namespace Compiler.Server.Language.Handlers
             });
         }
 
-        private void BuildFunctionHoverContents(StringBuilder sb, Function function, bool includeMetaComment)
+        private static void BuildFunctionHoverContents(StringBuilder sb, Function function, bool includeMetaComment)
         {
             var metaComment = function.Metadata?.Comment;
 
@@ -174,7 +174,7 @@ namespace Compiler.Server.Language.Handlers
             }
         }
 
-        private void BuildFunctionCandidatesHoverContents(StringBuilder sb, FunctionCandidates functionCandidates)
+        private static void BuildFunctionCandidatesHoverContents(StringBuilder sb, FunctionCandidates functionCandidates)
         {
             if (functionCandidates is not IDebugSymbolProvider debugSymbolProvider)
                 return;
@@ -187,7 +187,7 @@ namespace Compiler.Server.Language.Handlers
             }
         }
 
-        private void BuildRecordTypeHoverContents(StringBuilder sb, RecordType recordType)
+        private static void BuildRecordTypeHoverContents(StringBuilder sb, RecordType recordType)
         {
             sb.AppendLine("```cobalt");
             sb.Append(recordType);
@@ -195,7 +195,7 @@ namespace Compiler.Server.Language.Handlers
             sb.AppendLine("```");
         }
 
-        private void BuildModuleHoverContents(StringBuilder sb, Module module)
+        private static void BuildModuleHoverContents(StringBuilder sb, Module module)
         {
             sb.AppendLine("```cobalt");
             sb.Append("namespace ");
@@ -203,7 +203,7 @@ namespace Compiler.Server.Language.Handlers
             sb.AppendLine("```");
         }
 
-        private void BuildEnumRefinementMemberHoverContents(StringBuilder sb, EnumRefinement.Member member)
+        private static void BuildEnumRefinementMemberHoverContents(StringBuilder sb, EnumRefinement.Member member)
         {
             sb.AppendLine("```cobalt");
             sb.Append("namespace ");
@@ -213,14 +213,14 @@ namespace Compiler.Server.Language.Handlers
             sb.AppendLine("```");
         }
 
-        private void BuildVariableHoverContents(StringBuilder sb, Variable variable)
+        private static void BuildVariableHoverContents(StringBuilder sb, Variable variable)
         {
             sb.AppendLine("```cobalt");
             sb.AppendLine($"{variable.Type} {variable.Name}");
             sb.AppendLine("```");
         }
 
-        private void BuildCobTypeHoverContents(StringBuilder sb, CobType cobType)
+        private static void BuildCobTypeHoverContents(StringBuilder sb, CobType cobType)
         {
             var lhsTypeName = cobType.Name;
             var rhsTypeName = ToPrettyString(cobType);
@@ -236,7 +236,7 @@ namespace Compiler.Server.Language.Handlers
                 if (cobType == null)
                     return "(null)";
                 else if (cobType.Type == eCobType.Record && cobType.TagRecord != null)
-                    return cobType.TagRecord.Type == eRecordType.Tuple ? "( ... )" : "{ ... }";
+                    return cobType.TagRecord.Type == eRecordType.Tuple ? "( /* ... */ )" : "{ /* ... */ }";
                 else if (cobType == eCobType.Distinct)
                 {
                     var result = cobType.Parent?.Name ?? ToPrettyString(cobType.Parent);

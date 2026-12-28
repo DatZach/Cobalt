@@ -18,7 +18,6 @@ namespace Compiler.Server.Language
 
         public CobLanguageServer(Stream inputStream, Stream outputStream)
         {
-            
             server = LanguageServer.Create(options =>
             {
                 options
