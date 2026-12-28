@@ -23,6 +23,8 @@ namespace Compiler.Ast.Expressions
 
         public Expression? Body { get; }
 
+        public MetaComment? MetaComment { get; }
+
         public FunctionDeclStatement(
             Token token,
             string? name,
@@ -31,7 +33,8 @@ namespace Compiler.Ast.Expressions
             IReadOnlyList<Parameter> parameters,
             Expression? body,
             TypeName? returnTypeName,
-            CallingConvention callingConvention
+            CallingConvention callingConvention,
+            MetaComment? metaComment
         )
             : base(token)
         {
@@ -43,6 +46,7 @@ namespace Compiler.Ast.Expressions
             Body = body;
             ReturnTypeName = returnTypeName;
             CallingConvention = callingConvention;
+            MetaComment = metaComment;
         }
 
         public FunctionDeclStatement(
@@ -50,7 +54,7 @@ namespace Compiler.Ast.Expressions
             string name
         )
             : this(other.Token, name, other.Generics, other.Operator, other.Parameters, other.Body, other.ReturnTypeName,
-                   other.CallingConvention)
+                   other.CallingConvention, other.MetaComment)
         {
 
         }

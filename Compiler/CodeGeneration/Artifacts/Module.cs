@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using Compiler.Ast;
 using Compiler.Ast.Expressions;
 using Compiler.Lexer;
 
@@ -308,19 +309,11 @@ namespace Compiler.CodeGeneration.Artifacts
 
         public bool IsVisibleTo(IScopeContext? context) => Compiler.IsSymbolVisible(context, Parent, Name);
 
-        public void AttachDebugMetadata(Expression expression)
+        public void AttachDebugMetadata(Expression expression, MetaComment? metaComment)
         {
             Metadata = new() // TODO Rename to "DebugMetadata"?
             {
-                Description = "Test description!",
-                Parameters = new Dictionary<string, string>
-                {
-                    ["foo"] = "Some description about `foo`",
-                    ["bar"] = "Some description about `bar`"
-                },
-                Return = "Some description of the return value",
-                IsDeprecated = true,
-                Ignore = false,
+                Comment = metaComment,
                 StartToken = expression.StartToken,
                 EndToken = expression.EndToken
             };

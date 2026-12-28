@@ -198,7 +198,7 @@ namespace Compiler.CodeGeneration
             {
                 module = CurrentModule.FindOrAllocateModule(expression.Name);
                 if (expression.Block != null)
-                    module.AttachDebugMetadata(expression.Block);
+                    module.AttachDebugMetadata(expression.Block, expression.MetaComment);
                 else
                     ; // TODO Attach for entire file somehow (script expression)
             }
@@ -607,7 +607,7 @@ namespace Compiler.CodeGeneration
                 contextStack.Pop();
 
                 if (expression.Body != null)
-                    function.AttachDebugMetadata(expression.Body);
+                    function.AttachDebugMetadata(expression.Body, expression.MetaComment);
             }
             else if (phase >= DeclPhase.Fields)
             {

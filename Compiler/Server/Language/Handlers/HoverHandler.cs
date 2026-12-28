@@ -126,24 +126,24 @@ namespace Compiler.Server.Language.Handlers
             });
         }
 
-        private void BuildFunctionHoverContents(StringBuilder sb, Function function, bool includeMetadata)
+        private void BuildFunctionHoverContents(StringBuilder sb, Function function, bool includeMetaComment)
         {
-            var metadata = function.Metadata;
+            var metaComment = function.Metadata?.Comment;
 
             sb.AppendLine("```cobalt");
             sb.AppendLine(function.ToString());
             sb.AppendLine("```");
 
-            if (metadata == null || !includeMetadata)
+            if (metaComment == null || !includeMetaComment)
                 return;
 
-            if (!string.IsNullOrEmpty(metadata.Description))
+            if (!string.IsNullOrEmpty(metaComment.Description))
             {
                 sb.AppendLine();
-                sb.AppendLine(metadata.Description.ReplaceLineEndings("\n\n"));
+                sb.AppendLine(metaComment.Description.ReplaceLineEndings("\n\n"));
             }
 
-            if (metadata.Parameters != null && metadata.Parameters.Count > 0)
+            if (metaComment.Parameters != null && metaComment.Parameters.Count > 0)
             {
                 sb.AppendLine();
                 sb.AppendLine("---");
@@ -152,21 +152,21 @@ namespace Compiler.Server.Language.Handlers
 
                 foreach (var parameter in function.Parameters)
                 {
-                    var parameterDescription = metadata.Parameters.GetValueOrDefault(parameter.Name, "");
+                    var parameterDescription = metaComment.Parameters.GetValueOrDefault(parameter.Name, "");
                     sb.AppendLine($"|`{parameter.Name}`|{parameterDescription}|");
                 }
 
                 sb.AppendLine();
             }
 
-            if (!string.IsNullOrEmpty(metadata.Return))
+            if (!string.IsNullOrEmpty(metaComment.Return))
             {
                 sb.AppendLine();
                 sb.AppendLine("---");
-                sb.AppendLine("Returns: " + metadata.Return);
+                sb.AppendLine("Returns: " + metaComment.Return);
             }
 
-            if (metadata.IsDeprecated)
+            if (metaComment.IsDeprecated)
             {
                 sb.AppendLine();
                 sb.AppendLine("---");

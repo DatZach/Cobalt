@@ -240,6 +240,8 @@ namespace Compiler.Ast
 
         public static Def UnexpectedToken2 { get; } = new(MessageType.Error, "Expected {0} but found {1} instead");
 
+        public static Def MalformedMetaComment { get; } = new(MessageType.Warning, "Malformed meta comment");
+
         public static Def StringUnterminated { get; } = new(MessageType.Error, "Unterminated string");
 
         public static Def StringIllegalEscape { get; } = new(MessageType.Error, "Invalid escape code");

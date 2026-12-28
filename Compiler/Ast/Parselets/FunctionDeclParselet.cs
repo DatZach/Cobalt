@@ -12,6 +12,8 @@ namespace Compiler.Ast.Parselets
             IReadOnlyList<FunctionDeclStatement.Parameter> parameters;
             IReadOnlyList<TypeName> generics;
 
+            var metaComment = parser.LastSeenMetaComment;
+
             var name = parser.MatchAndTakeToken(TokenType.Identifier)?.Value;
 
             if (parser.Match(TokenType.Generic))
@@ -81,7 +83,6 @@ namespace Compiler.Ast.Parselets
                     callingConvention = CallingConvention.Default;
                 }
             }
-            
             else
                 callingConvention = CallingConvention.Default;
 
@@ -107,7 +108,8 @@ namespace Compiler.Ast.Parselets
                 parameters,
                 body,
                 returnTypeName,
-                callingConvention
+                callingConvention,
+                metaComment
             );
         }
     }
