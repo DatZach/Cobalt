@@ -1,10 +1,11 @@
 ﻿using Compiler.Ast;
+using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Lexer;
 using OmniSharp.Extensions.LanguageServer.Protocol;
+using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using System.Collections.Concurrent;
-using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using MessageType = Compiler.Ast.MessageType;
 using Range = OmniSharp.Extensions.LanguageServer.Protocol.Models.Range;
 
@@ -139,6 +140,185 @@ namespace Compiler.Server.Language.Services
         {
             var path = Path.GetFullPath(uri.GetFileSystemPath());
             return path.StartsWith(RootDirectory, StringComparison.OrdinalIgnoreCase);
+        }
+
+        // TODO Cleanup these functions, could actually merge everything into a single function body
+        public bool ResolveContext(DocumentUri documentUri, Position position,
+            out IReadOnlyList<string>? dereferencePath,
+            out string? identifier,
+            out IReadOnlyCollection<IScopeContext>? contextStack,
+            out IScopeContext? localContext
+        )
+        {
+            var contents = FileSystem.ReadAllText(documentUri.GetFileSystemPath());
+            if (!ResolveExpressionAtPosition(contents, position, out dereferencePath, out identifier))
+            {
+                contextStack = null;
+                localContext = null;
+                return false;
+            }
+
+            var context = ResolveContextAtPosition(documentUri, position);
+            if (context == null)
+            {
+                contextStack = null;
+                localContext = null;
+                return false;
+            }
+
+            localContext = context;
+
+            var contextStackList = new List<IScopeContext>();
+            while (context != null)
+            {
+                contextStackList.Insert(0, context);
+                context = context.Parent;
+            }
+
+            var lContextStack = new Stack<IScopeContext>(contextStackList);
+
+            if (lContextStack.Count > 0 && dereferencePath!.Count > 0)
+            {
+                context = null;
+                foreach (var part in dereferencePath)
+                {
+                    ISymbol? symbol = null;
+                    foreach (var subContext in lContextStack)
+                    {
+                        symbol = (subContext as IDebugSymbolProvider)?.Symbols.FirstOrDefault(x => x.Name == part);
+                        if (symbol != null)
+                            break;
+                    }
+
+                    if (symbol is CobType symCobType)
+                        context = symCobType.TagRecord;
+                    else if (symbol is IScopeContext symScopeContext)
+                        context = symScopeContext;
+                    else if (symbol is Variable symVariable)
+                        context = symVariable.Type.TagRecord;
+                    else
+                        break;
+                }
+
+                if (context != null)
+                {
+                    lContextStack = new Stack<IScopeContext>();
+                    lContextStack.Push(context);
+                }
+            }
+
+            contextStack = lContextStack;
+            return true;
+        }
+
+        private IScopeContext? ResolveContextAtPosition(DocumentUri documentUri, Position position)
+        {
+            if (Artifact == null)
+                return null;
+
+            var preambleLines = 1; // TODO Really need to just get rid of the preamble...
+            var path = documentUri.GetFileSystemPath();
+
+            foreach (var x in Artifact.Functions)
+            {
+                if (x.Metadata == null)
+                    continue;
+
+                var startToken = x.Metadata.StartToken;
+                var endToken = x.Metadata.EndToken;
+                if (startToken.Filename == path
+                &&  position.Line >= startToken.Line - preambleLines/* && position.Character >= startToken.Column*/
+                &&  position.Line <= endToken.Line - preambleLines/* && position.Character <= endToken.Column*/)
+                    return x;
+            }
+
+            foreach (var x in Artifact.Modules)
+            {
+                // TODO Modules can persist across multiple files...
+
+                if (x.Metadata == null)
+                    continue;
+
+                var startToken = x.Metadata.StartToken;
+                var endToken = x.Metadata.EndToken;
+                if (startToken.Filename == path
+                &&  position.Line >= startToken.Line - preambleLines/* && position.Character >= startToken.Column*/
+                &&  position.Line <= endToken.Line - preambleLines/* && position.Character <= endToken.Column*/)
+                    return x;
+            }
+
+            // TODO Resolve more contexts
+
+            return Artifact.Modules.FirstOrDefault(x => x.IsRoot);
+        }
+
+        private bool ResolveExpressionAtPosition(
+            string contents, Position position,
+            out IReadOnlyList<string>? contextPath, out string? identifier
+        )
+        {
+            // contents = "oh.wow.neat" -> contextPath = "oh.wow", identifier = "neat"
+            // contents = "neat"        -> contextPath = "", identifier = "neat"
+
+            // TODO Improve implementation
+            // TODO Respect strings and comments
+
+            var lines = contents.Split('\n');
+            var line = lines.ElementAtOrDefault(position.Line);
+            if (line == null)
+            {
+                contextPath = null;
+                identifier = null;
+                return false;
+            }
+
+            int i = Math.Max(0, position.Character - 1), j = i;
+            while (i > 0)
+            {
+                var ch = line[i];
+                if (!char.IsLetterOrDigit(ch) && ch != '_' && ch != '.')
+                {
+                    ++i;
+                    break;
+                }
+
+                --i;
+            }
+
+            if (j < line.Length && line[j] == '.')
+                ++j;
+            while (j < line.Length)
+            {
+                var ch = line[j];
+                if (!char.IsLetterOrDigit(ch) && ch != '_')
+                {
+                    break;
+                }
+
+                ++j;
+            }
+
+            if (j <= i)
+            {
+                contextPath = null;
+                identifier = null;
+                return false;
+            }
+
+            var contextPathSubstr = line.Substring(i, j - i);
+            if (contextPathSubstr.Contains('.'))
+            {
+                var parts = contextPathSubstr.Split('.');
+                contextPath = parts.SkipLast(1).ToList();
+                identifier = parts[^1];
+            }
+            else
+            {
+                identifier = contextPathSubstr;
+                contextPath = Array.Empty<string>();
+            }
+
+            return true;
         }
 
         public void Parse()

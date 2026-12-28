@@ -31,6 +31,7 @@ namespace Compiler.Server.Language
                     .WithHandler<CompletionHandler>()
                     .WithHandler<HoverHandler>()
                     .WithHandler<SemanticTokensHandler>()
+                    .WithHandler<SignatureHelpHandler>()
                     .WithHandler<WorkspaceSymbolsHandler>()
                     .OnInitialized(LanguageServer_OnInitialized);
             });
