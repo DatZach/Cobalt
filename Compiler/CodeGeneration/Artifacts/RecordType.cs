@@ -42,6 +42,8 @@ namespace Compiler.CodeGeneration.Artifacts
             }
         }
 
+        DebugSymbolMetadata? IDebugSymbolProvider.Metadata => null; // TODO
+
         // TODO  HACK Fix this nonsense
         private RecordType? pendingSuperType;
         private CobType? pendingBType;

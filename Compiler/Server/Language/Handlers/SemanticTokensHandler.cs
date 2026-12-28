@@ -70,16 +70,6 @@ namespace Compiler.Server.Language.Handlers
                 builder.Commit();
             }
 
-            //builder.Push(80, 18, 5, SemanticTokenType.Class, Array.Empty<SemanticTokenModifier>());
-            //builder.Push(80, 24, 8, SemanticTokenType.Function, Array.Empty<SemanticTokenModifier>());
-
-            //builder.Push(83, 4, 6, SemanticTokenType.Namespace, Array.Empty<SemanticTokenModifier>());
-            //builder.Push(83, 11, 7, SemanticTokenType.Function, Array.Empty<SemanticTokenModifier>());
-
-            //builder.Push(83, 26, 7, SemanticTokenType.Variable, Array.Empty<SemanticTokenModifier>());
-            
-            //builder.Commit();
-
             return Task.CompletedTask;
         }
 

@@ -742,6 +742,8 @@ namespace Compiler.CodeGeneration.Artifacts
 
         IEnumerable<ISymbol> IDebugSymbolProvider.Symbols => candidates;
 
+        DebugSymbolMetadata? IDebugSymbolProvider.Metadata => null;//candidates.Count == 1 ? candidates[0].Metadata : null;
+
         public override string ToString() => string.Join('\n', candidates);
     }
 

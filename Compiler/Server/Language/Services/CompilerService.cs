@@ -84,6 +84,11 @@ namespace Compiler.Server.Language.Services
             return workspaces.Values.FirstOrDefault(x => x.IsPathRootedInWorkspace(uri));
         }
 
+        public IReadOnlyList<Workspace> ResolveWorkspaces()
+        {
+            return workspaces.Values.ToList();
+        }
+
         private void Task_WorkspaceParse()
         {
             const int DebounceMs = 150;

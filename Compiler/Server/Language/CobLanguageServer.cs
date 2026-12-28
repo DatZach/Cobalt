@@ -27,9 +27,9 @@ namespace Compiler.Server.Language
                     .WithServices(services => services.AddSingleton(_ => new CompilerService(this)))
                     .WithHandler<DidChangeWorkspaceFoldersHandle>()
                     .WithHandler<TextDocumentHandler>()
+                    .WithHandler<DefinitionHandler>()
                     .WithHandler<CompletionHandler>()
                     .WithHandler<HoverHandler>()
-                    .WithHandler<ReferencesHandler>()
                     .WithHandler<SemanticTokensHandler>()
                     .WithHandler<WorkspaceSymbolsHandler>()
                     .OnInitialized(LanguageServer_OnInitialized);

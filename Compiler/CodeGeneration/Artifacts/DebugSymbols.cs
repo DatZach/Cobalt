@@ -17,6 +17,8 @@ namespace Compiler.CodeGeneration.Artifacts
 
     internal interface IDebugSymbolProvider // TODO "IDebugMetadataProvider"?
     {
+        DebugSymbolMetadata? Metadata { get; }
+
         IEnumerable<ISymbol> Symbols { get; } // TODO Fix this signature, should not box...
     }
 
