@@ -9,10 +9,10 @@ namespace Compiler
         {
             // TODO Use named pipes instead of stdio
 
-            #if DEBUG
-            while (!Debugger.IsAttached)
-                Thread.Sleep(1);
-            #endif
+            //#if DEBUG
+            //while (!Debugger.IsAttached)
+            //    Thread.Sleep(1);
+            //#endif
 
             Console.SetOut(TextWriter.Null);
 

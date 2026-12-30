@@ -13,7 +13,7 @@
 		"type": "git"
 	},
 	"engines": {
-		"vscode": "^1.105.0"
+		"vscode": "^1.124.2"
 	},
 	"main": "./out/extension.js",
 	"workspaceTrust": {
@@ -137,7 +137,7 @@
 		"vscode-languageclient": "^9.0.1"
 	},
 	"devDependencies": {
-		"@types/vscode": "^1.146.0",
+		"@types/vscode": "^1.124.2",
 		"@types/mocha": "^10.0.10",
 		"@types/node": "22.x",
 		"@vscode/debugadapter": "^1.56.0",
