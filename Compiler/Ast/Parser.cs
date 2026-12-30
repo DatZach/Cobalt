@@ -12,6 +12,8 @@ namespace Compiler.Ast
     {
         public MessageCollection Messages { get; }
 
+        public MetaComment? LastSeenMetaComment { get; private set; }
+
         public bool IsEndOfStream => Peek().Type == TokenType.EndOfStream;
 
         private int readIndex;
@@ -57,6 +59,17 @@ namespace Compiler.Ast
             Expression result;
 
             var token = Peek();
+
+            if (token.Type == TokenType.MetaComment)
+            {
+                var commentToken = Take();
+                token = Peek();
+
+                LastSeenMetaComment = MetaComment.FromWhitespaceValue(commentToken.Value);
+                if (LastSeenMetaComment == null)
+                    Messages.Add(Message.MalformedMetaComment, commentToken, token);
+            }
+
             if (StatementPrefixParselets.TryGetValue(token.Type, out var prefixStatementParselet))
                 result = prefixStatementParselet.Parse(this, Take());
             else
@@ -82,7 +95,7 @@ namespace Compiler.Ast
                 if (endToken.Type != TokenType.RightBrace)
                     Messages.Add(Message.MissingClosingBrace, token);
 
-                return new BlockExpression(token, expressions);
+                return new BlockExpression(token, endToken, expressions);
             }
 
             return ParseStatement();

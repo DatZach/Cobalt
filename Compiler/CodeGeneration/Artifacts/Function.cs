@@ -56,6 +56,8 @@ namespace Compiler.CodeGeneration.Artifacts
             }
         }
 
+        public DebugSymbolMetadata? Metadata { get; private set; }
+
         // TODO Probably should move this out of here, it's debug symbol related so it's mixing concerns
         public bool ResolveSourceCodeRangeForIP(
             int ip,
@@ -248,8 +250,12 @@ namespace Compiler.CodeGeneration.Artifacts
                     return symbol;
             }
 
-
             return null;
+        }
+
+        public Variable? FindScopelessLocal(string name)
+        {
+            return locals.FirstOrDefault(x => x.Name == name);
         }
 
         public int FindLocalIndex(Variable local)
@@ -427,14 +433,43 @@ namespace Compiler.CodeGeneration.Artifacts
 
         public bool IsVisibleTo(IScopeContext context) => Compiler.IsSymbolVisible(context, Parent, Name);
 
+        public void AttachDebugMetadata(Expression expression, MetaComment? comment)
+        {
+            Metadata = new() // TODO Rename to "DebugMetadata"?
+            {
+                Comment = comment,
+                StartToken = expression.StartToken,
+                EndToken = expression.EndToken
+            };
+        }
+
         //public override string ToString() => FullyQualifiedName;
         public override string ToString()
         {
             var sb = new StringBuilder(80);
-            sb.Append("function "); // TODO ??
+            if (IsConstructor)
+                sb.Append("construct ");
+            else if (IsDestructor)
+                sb.Append("destruct ");
+            else
+                sb.Append("function ");
+            
+            if (CallingConvention == CallingConvention.ThisCall)
+            {
+                sb.Append((Parent as RecordType)?.Alias ?? Parent.Name);
+                sb.Append('.');
+            }
+
             sb.Append(Name);
+            
+            foreach (var x in generics)
+            {
+                sb.Append('`');
+                sb.Append(x.Name);
+            }
+            
             sb.Append('(');
-            for (var i = 0; i < Parameters.Count; ++i)
+            for (var i = CallingConvention == CallingConvention.ThisCall ? 1 : 0; i < Parameters.Count; ++i)
             {
                 var x = Parameters[i];
                 if (x.IsSpread) sb.Append("...");
@@ -454,11 +489,11 @@ namespace Compiler.CodeGeneration.Artifacts
                 sb.Append(' ');
                 sb.Append(ReturnType);
             }
-
-            if (CallingConvention != CallingConvention.Default)
+            
+            if (CallingConvention != CallingConvention.Default && CallingConvention != CallingConvention.ThisCall)
             {
                 sb.Append(", ");
-                sb.Append(CallingConvention);
+                sb.Append(CallingConvention.ToString().ToLowerInvariant());
             }
 
             return sb.ToString();
@@ -641,7 +676,7 @@ namespace Compiler.CodeGeneration.Artifacts
         Default = CCall
     }
 
-    internal sealed class FunctionCandidates : ISymbol
+    internal sealed class FunctionCandidates : ISymbol, IDebugSymbolProvider
     {
         public string Name => "$FunctionCandidates";
 
@@ -704,6 +739,10 @@ namespace Compiler.CodeGeneration.Artifacts
         bool ISymbol.Mutable => false;
 
         public bool IsVisibleTo(IScopeContext context) => candidates.Any(x => x.IsVisibleTo(context));
+
+        IEnumerable<ISymbol> IDebugSymbolProvider.Symbols => candidates;
+
+        DebugSymbolMetadata? IDebugSymbolProvider.Metadata => null;//candidates.Count == 1 ? candidates[0].Metadata : null;
 
         public override string ToString() => string.Join('\n', candidates);
     }

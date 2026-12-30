@@ -48,11 +48,12 @@ async function activate(context) {
         return vscode.window.showErrorMessage("Cobalt Toolchain Directory not specified")
             .then(_ => undefined);
     }
+    const pipeName = config.lspPipeName || crypto.randomUUID();
     const serverPath = path.join(serverDirectory, 'Compiler.exe');
     const serverOptions = {
         command: serverPath,
         transport: node_1.TransportKind.stdio,
-        args: ["--language-server"],
+        args: ["--language-server=" + pipeName],
         options: {
             cwd: serverDirectory
         }

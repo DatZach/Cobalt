@@ -39,7 +39,7 @@
 			</dict>
 			<dict>
 				<key>match</key>
-				<string>(\d{2})(\s\d{4})(\s[a-zA-Z0-9_]*)(\sBA)?(\s(REG|IMM|IMM8|IMM16|(BYTE|WORD|SIZE)\[SEG\:REG(\+sIMM)?\]|\[SEG\:uIMM16\]))?(\s(REG|IMM|IMM8|IMM16|(BYTE|WORD|SIZE)\[SEG\:REG(\+sIMM)?\]|\[SEG\:uIMM16\]))?(.*((\-|\+)(ZF|CF|SF)|\*))?$</string>
+				<string>(\d{3}|\d{5})(\s[a-zA-Z0-9_]*)(\s(REG|IMM|SZ\[PG\:REG\+sIMM\]|SZ\[PG\:REG]|SZ\[PG\:uIMM\]))?(\s(REG|IMM|SZ\[PG\:REG\+sIMM\]|SZ\[PG\:REG]|SZ\[PG\:uIMM\]))?(\s(REG|IMM|SZ\[PG\:REG\+sIMM\]|SZ\[PG\:REG]|SZ\[PG\:uIMM\]))?</string>
 				<key>captures</key>
 				<dict>
 					<key>1</key>
@@ -50,29 +50,19 @@
 					<key>2</key>
 					<dict>
 						<key>name</key>
-						<string>constant.numeric.cmc</string>
+						<string>entity.name.function.cmc</string>
 					</dict>
 					<key>3</key>
 					<dict>
 						<key>name</key>
-						<string>entity.name.function.cmc</string>
+						<string>entity.name.type.cmc</string>
 					</dict>
 					<key>4</key>
 					<dict>
 						<key>name</key>
-						<string>storage.type.cmc</string>
+						<string>entity.name.type.cmc</string>
 					</dict>
 					<key>5</key>
-					<dict>
-						<key>name</key>
-						<string>entity.name.type.cmc</string>
-					</dict>
-					<key>9</key>
-					<dict>
-						<key>name</key>
-						<string>entity.name.type.cmc</string>
-					</dict>
-					<key>13</key>
 					<dict>
 						<key>name</key>
 						<string>entity.name.type.cmc</string>
@@ -104,25 +94,31 @@
 			</dict>
 			<dict>
 				<key>match</key>
-				<string>(?i)\b(R|W|BYTE|WORD|ORW1|ORW2|SIZ1|SIZ2)\b</string>
+				<string>(?i)\b(R|W|BYTE|WORD|SIZE|IWORD)\b</string>
 				<key>name</key>
 				<string>storage.type.cmc</string>
 			</dict>
 			<dict>
 				<key>match</key>
-				<string>(?i)(CS|SS|SEG1|SEG2|\:|(\$[A-Za-z0-9_]*))</string>
+				<string>(?i)(CG|SG|PAG1|PAG2|PAG3|\:|(\$[A-Za-z0-9_]*))</string>
 				<key>name</key>
 				<string>constant.numeric.cmc</string>
 			</dict>
 			<dict>
 				<key>match</key>
-				<string>(?i)\b(IPC1|IPC2|IPC4|IPCORW1|IPCORW2|IPCSIZ1|IPCSIZ2|JMP|RTN|JNF)\b</string>
+				<string>(?i)\b(IPC1|IPC2|IPC3|IPC4|IPC5|IPC6|IPCIW|JMP|RTN|JNZ|JC|LNZ)\b</string>
 				<key>name</key>
 				<string>string.quoted.cmc</string>
 			</dict>
 			<dict>
 				<key>match</key>
-				<string>(?i)\b(ADD|SUB|OR|XOR|AND|SHL|SHR)\b</string>
+				<string>(?i)\b(ADD|SUB|OR|XOR|AND|ROL|ROR)\b</string>
+				<key>name</key>
+				<string>entity.name.function.cmc</string>
+			</dict>
+			<dict>
+				<key>match</key>
+				<string>(?i)\b(II|FI|FFI|TGC|LI16|INTLATCH|PRVCHK)\b</string>
 				<key>name</key>
 				<string>entity.name.function.cmc</string>
 			</dict>

@@ -189,6 +189,8 @@ namespace Compiler
             }
         }
 
+        public static IReadOnlyList<string> GetOpenDocumentPaths() => Cache.Keys.ToList();
+
         public static long TotalMilliseconds => stopwatch.ElapsedMilliseconds;
         private static readonly Stopwatch stopwatch = new ();
     }

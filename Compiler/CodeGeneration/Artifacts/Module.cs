@@ -1,4 +1,5 @@
 ﻿using System.Diagnostics;
+using Compiler.Ast;
 using Compiler.Ast.Expressions;
 using Compiler.Lexer;
 
@@ -26,6 +27,8 @@ namespace Compiler.CodeGeneration.Artifacts
                 foreach (var x in globals) yield return x;
             }
         }
+
+        public DebugSymbolMetadata? Metadata { get; private set; }
 
         private readonly List<Module> modules;
         private readonly List<RecordType> recordTypes;
@@ -115,7 +118,7 @@ namespace Compiler.CodeGeneration.Artifacts
             compiler.Types.Add(subType);
 
             if (superType.TagRecord != null && superType.TagRecord.IsAnonymous && superType.TagRecord.Alias == null)
-                superType.TagRecord.Alias = name + '\'';
+                superType.TagRecord.Alias = name;// + '\'';
 
             return subType;
         }
@@ -305,5 +308,15 @@ namespace Compiler.CodeGeneration.Artifacts
         bool ISymbol.Mutable => false;
 
         public bool IsVisibleTo(IScopeContext? context) => Compiler.IsSymbolVisible(context, Parent, Name);
+
+        public void AttachDebugMetadata(Expression expression, MetaComment? metaComment)
+        {
+            Metadata = new() // TODO Rename to "DebugMetadata"?
+            {
+                Comment = metaComment,
+                StartToken = expression.StartToken,
+                EndToken = expression.EndToken
+            };
+        }
     }
 }

@@ -42,6 +42,8 @@ namespace Compiler.CodeGeneration.Artifacts
             }
         }
 
+        DebugSymbolMetadata? IDebugSymbolProvider.Metadata => null; // TODO
+
         // TODO  HACK Fix this nonsense
         private RecordType? pendingSuperType;
         private CobType? pendingBType;
@@ -603,7 +605,7 @@ namespace Compiler.CodeGeneration.Artifacts
             return true;
         }
 
-        public override string ToString() => Alias ?? Name;
+        public override string ToString() => (Alias ?? Name);
     }
 
     internal enum eRecordType

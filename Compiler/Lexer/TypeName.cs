@@ -35,6 +35,8 @@ namespace Compiler.Lexer
 
         public bool IsConst { get; init; }
 
+        public Token Token => Token.EndOfStream;
+
         public static TypeName FromIdentifier(string name) => new() { Type = eTypeName.Identifier, Identifier = name };
 
         public override string ToString()

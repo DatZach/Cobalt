@@ -1,4 +1,5 @@
-﻿using Compiler.CodeGeneration;
+﻿using System.Text;
+using Compiler.CodeGeneration;
 using Compiler.CodeGeneration.Artifacts;
 using Compiler.Server.Language.Services;
 using OmniSharp.Extensions.LanguageServer.Protocol.Client.Capabilities;
@@ -27,18 +28,35 @@ namespace Compiler.Server.Language.Handlers
 
         public override Task<CompletionList> Handle(CompletionParams request, CancellationToken cancellationToken)
         {
+            // RESOLVE WORKSPACE
+            var workspace = compilerService.ResolveWorkspaceForDocumentUri(request.TextDocument.Uri);
+            if (workspace == null || workspace.Artifact == null)
+                return Task.FromResult(CompletionList.From());
+
+            // RESOLVE HOVER EXPRESSION
+            if (!workspace.ResolveContext(request.TextDocument.Uri, request.Position,
+                    out var dereferencePath, out _, out var contextStack, out var localContext))
+                return Task.FromResult(CompletionList.From());
+
             var items = new List<CompletionItem>();
 
-            var artifact = compilerService.Artifact;
-            if (artifact != null)
+            var ctx = contextStack?.FirstOrDefault();
+            while (ctx != null)
             {
-                // TODO Resolve ctx at cursor position
-                var ctx = artifact.EntryFunction as IScopeContext;
-                while (ctx != null)
+                if (ctx is IDebugSymbolProvider provider)
                 {
-                    if (ctx is IDebugSymbolProvider provider)
+                    items.AddRange(provider.Symbols.Where(x => !x.Name.StartsWith('$') && x.IsVisibleTo(localContext!)).Select(x =>
                     {
-                        items.AddRange(provider.Symbols.Select(x => new CompletionItem
+                        string details;
+                        try
+                        {
+                            var sb = new StringBuilder();
+                            HoverHandler.BuildSymbolDetailContents(sb, x, true);
+                            details = sb.ToString();
+                        }
+                        catch { details = ""; }
+
+                        return new CompletionItem
                         {
                             Label = x.Name!,
                             Kind = x switch
@@ -49,15 +67,22 @@ namespace Compiler.Server.Language.Handlers
                                 Module => CompletionItemKind.Module,
                                 _ => CompletionItemKind.Unit
                             },
-                            Detail = x.ToString(),
                             InsertText = x.Name,
                             InsertTextFormat = InsertTextFormat.PlainText,
-                            InsertTextMode = InsertTextMode.AdjustIndentation
-                        }));
-                    }
-
-                    ctx = ctx.Parent;
+                            InsertTextMode = InsertTextMode.AdjustIndentation,
+                            Documentation = new StringOrMarkupContent(new MarkupContent
+                            {
+                                Kind = MarkupKind.Markdown,
+                                Value = details
+                            })
+                        };
+                    }));
                 }
+
+                if (dereferencePath != null && dereferencePath.Count > 0)
+                    break;
+
+                ctx = ctx.Parent;
             }
 
             return Task.FromResult(new CompletionList(items));

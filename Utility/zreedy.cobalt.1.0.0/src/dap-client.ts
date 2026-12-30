@@ -100,12 +100,18 @@ class CobaltDebugAdapterDescriptorFactory implements vscode.DebugAdapterDescript
 
         const serverPath = path.join(serverDirectory, 'Compiler.exe');
 
-        const pipeName = _session.configuration.pipeName || crypto.randomUUID();
+        const pipeName = config.dapPipeName || crypto.randomUUID();
         const pipePath = path.join('\\\\.\\pipe\\', pipeName);
 
         this.server = process.spawn(serverPath, [ _session.configuration.entryCobPath, "--debug=" + pipeName, ..._session.configuration.commandLine ], {
             cwd: _session.workspaceFolder?.uri.fsPath,
-            //shell: true
+            shell: true
+        });
+
+        this.server.once('exit', (code, signal) =>
+        {
+            if (code != 0)
+                vscode.commands.executeCommand('workbench.panel.repl.view.focus');
         });
 
         const onWriteEvent = new vscode.EventEmitter<string>();
