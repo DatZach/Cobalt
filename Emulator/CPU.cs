@@ -193,9 +193,9 @@ namespace Emulator
                 else if (bcword == ControlWord.FO)
                     reg = flags;
                 else if (bcword == ControlWord.ISO1)
-                    reg = SelectImmediate(0);
+                    reg = SelectImmediate(0, isALUOperation);
                 else if (bcword == ControlWord.ISO2)
-                    reg = SelectImmediate(1);
+                    reg = SelectImmediate(1, isALUOperation);
                 else
                     throw new InvalidOperationException();
 
@@ -478,7 +478,7 @@ namespace Emulator
             };
         }
 
-        private Register SelectImmediate(int index)
+        private Register SelectImmediate(int index, bool signExtend)
         {
             var format = instruction.Word & 0x07;
             var value = (operand0.Word << 16) | operand1.Word;
@@ -486,32 +486,41 @@ namespace Emulator
             {
                 0 => format switch
                 {
-                    0 => (value & 0xFF000000) >> 24,
-                    1 => (value & 0xFFFF0000) >> 16,
-                    2 => (value & 0x0FFFF000) >> 12,
-                    3 => (value & 0x00FF0000) >> 16,
-                    4 => (value & 0x00FFFF00) >> 8,
-                    5 => (value & 0x00FF0000) >> 16,
-                    6 => (value & 0x00FFF000) >> 12,
-                    7 => (value & 0x0F000000) >> 24,
+                    0 => SignExtend((value & 0xFF000000) >> 24, 8, signExtend),
+                    1 => SignExtend((value & 0xFFFF0000) >> 16, 16, signExtend),
+                    2 => SignExtend((value & 0x0FFFF000) >> 12, 16, signExtend),
+                    3 => SignExtend((value & 0x00FF0000) >> 16, 8, signExtend),
+                    4 => SignExtend((value & 0x00FFFF00) >> 8, 16, signExtend),
+                    5 => SignExtend((value & 0x00FF0000) >> 16, 8, signExtend),
+                    6 => SignExtend((value & 0x00FFF000) >> 12, 12, signExtend),
+                    7 => SignExtend((value & 0x0F000000) >> 24, 4, signExtend),
                     _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Illegal Immediate Format")
                 },
                 1 => format switch
                 {
-                    0 => (value & 0x00FF0000) >> 16,
-                    1 => (value & 0x0000FFFF) >> 0,
-                    2 => (value & 0x00000FFF) >> 0,
-                    3 => (value & 0x0000FFFF) >> 0,
-                    4 => (value & 0x000000FF) >> 0,
-                    5 => (value & 0x0000FF00) >> 8,
-                    6 => (value & 0x00000FFF) >> 0,
-                    7 => (value & 0x00FF0000) >> 16,
+                    0 => SignExtend((value & 0x00FF0000) >> 16, 8, signExtend),
+                    1 => SignExtend((value & 0x0000FFFF) >> 0, 16, signExtend),
+                    2 => SignExtend((value & 0x00000FFF) >> 0, 12, signExtend),
+                    3 => SignExtend((value & 0x0000FFFF) >> 0, 16, signExtend),
+                    4 => SignExtend((value & 0x000000FF) >> 0, 8, signExtend),
+                    5 => SignExtend((value & 0x0000FF00) >> 8, 8, signExtend),
+                    6 => SignExtend((value & 0x00000FFF) >> 0, 12, signExtend),
+                    7 => SignExtend((value & 0x00FF0000) >> 16, 8, signExtend),
                     _ => throw new ArgumentOutOfRangeException(nameof(format), format, "Illegal Immediate Format")
                 },
                 _ => throw new ArgumentOutOfRangeException(nameof(index), index, "Illegal Immediate Index")
             };
 
             return new Register { Word = (ushort)imm };
+
+            static long SignExtend(long value, int width, bool signExtend)
+            {
+                if (!signExtend)
+                    return value;
+
+                var sh = sizeof(long) * 8 - width;
+                return (value << sh) >> sh;
+            }
         }
 
         private ushort SelectPage(int index)

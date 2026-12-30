@@ -46,6 +46,9 @@
   </ItemGroup>
 
   <ItemGroup>
+    <None Update="Microcode43.cmc">
+      <CopyToOutputDirectory>Always</CopyToOutputDirectory>
+    </None>
     <None Update="Microcode42.cmc">
       <CopyToOutputDirectory>Always</CopyToOutputDirectory>
     </None>

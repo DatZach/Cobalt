@@ -129,6 +129,9 @@ namespace Emulator
                     var immMask = (int)Math.Pow(2, immLength) - 1;
                     immValue = (short)((imm & (immMask << lsbOffset)) >> lsbOffset);
 
+                    if (IsSignedImmRefOperand(operand))
+                        immValue = (short)SignExtend(immValue, immLength);
+
                     ++immIndex;
                 }
                 else
@@ -234,6 +237,18 @@ namespace Emulator
                 is OperandType.Imm
                 or OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm
                 or OperandType.DerefSizePgUImm or OperandType.DerefBytePgUImm or OperandType.DerefWordPgUImm;
+        }
+
+        private static bool IsSignedImmRefOperand(OperandType operandType)
+        {
+            return operandType
+                is OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm;
+        }
+
+        private static long SignExtend(long value, int width)
+        {
+            var sh = sizeof(long) * 8 - width;
+            return (value << sh) >> sh;
         }
     }
 }

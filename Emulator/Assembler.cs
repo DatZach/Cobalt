@@ -215,10 +215,11 @@ namespace Emulator
                 {
                     if (IsImmRefOperand(operand))
                     {
+                        var isSigned = IsSignedImmRefOperand(operand);
                         if (immALength == 0)
-                            immALength = GetImmSizeBits(operand.ImmValue);
+                            immALength = GetImmSizeBits(operand.ImmValue, isSigned);
                         else if (immBLength == 0)
-                            immBLength = GetImmSizeBits(operand.ImmValue);
+                            immBLength = GetImmSizeBits(operand.ImmValue, isSigned);
                         else
                             throw new AssemblyException(i, "Excessive immediates");
                     }
@@ -350,7 +351,7 @@ namespace Emulator
                 if (!labels.TryGetValue(fixup.Label, out var address))
                     throw new AssemblyException(-1, $"Reference to undeclared label '{fixup.Label}'");
 
-                if (fixup.IsNegative)
+                if (fixup.IsSigned)
                     address = (short)-address;
 
                 Array.Copy(buffer, fixup.Position, inst, 0, 6);
@@ -541,7 +542,7 @@ namespace Emulator
 
                 fixup = (position, immIndex, operand, operandFormat) =>
                 {
-                    fixups.Add(new Fixup(value, position, immIndex, IsNegImmRefOperand(operand), operandFormat));
+                    fixups.Add(new Fixup(value, position, immIndex, IsSignedImmRefOperand(operand), operandFormat));
                 };
                 
                 // TODO This forces unresolved lookups to use the largest instruction encoding
@@ -580,7 +581,7 @@ namespace Emulator
                 or OperandType.DerefSizePgUImm or OperandType.DerefBytePgUImm or OperandType.DerefWordPgUImm;
         }
 
-        private static bool IsNegImmRefOperand(Operand? operand)
+        private static bool IsSignedImmRefOperand(Operand? operand)
         {
             return operand != null && operand.Type
                 is OperandType.DerefSizePgRegPlusSImm or OperandType.DerefBytePgRegPlusSImm or OperandType.DerefWordPgRegPlusSImm;
@@ -606,12 +607,22 @@ namespace Emulator
             };
         }
 
-        private static int GetImmSizeBits(short value)
+        private static int GetImmSizeBits(short value, bool isSigned)
         {
             if (value == 0)
                 return 0;
 
-            return BitOperations.Log2((uint)(value & 0xFFFF)) + 1;
+            uint uvalue;
+            if (isSigned && (value & 0xFFF0) == 0xFFF0)
+                uvalue = (uint)(value & 0x000F);
+            else if (isSigned && (value & 0xFF00) == 0xFF00)
+                uvalue = (uint)(value & 0x00FF);
+            else if (isSigned && (value & 0xF000) == 0xF000)
+                uvalue = (uint)(value & 0x0FFF);
+            else
+                uvalue = (uint)(value & 0xFFFF);
+
+            return BitOperations.Log2(uvalue) + 1;
         }
 
         private sealed record Operand(
@@ -621,7 +632,7 @@ namespace Emulator
             RegisterFixup? Fixup = null
         );
 
-        private sealed record Fixup(string Label, long Position, int ImmIndex, bool IsNegative, Microcode.OperandFormat Format);
+        private sealed record Fixup(string Label, long Position, int ImmIndex, bool IsSigned, Microcode.OperandFormat Format);
 
         private delegate void RegisterFixup(long position, int immIndex, Operand? operand, Microcode.OperandFormat format);
 

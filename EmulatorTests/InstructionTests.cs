@@ -12,7 +12,7 @@ namespace EmulatorTests
 
         public InstructionTests()
         {
-            microcodeRom = Microcode.AssembleRom("Microcode42.cmc");
+            microcodeRom = Microcode.AssembleRom("Microcode43.cmc");
         }
 
         [TestMethod]
