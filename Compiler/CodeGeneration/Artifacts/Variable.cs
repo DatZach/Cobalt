@@ -852,13 +852,11 @@ namespace Compiler.CodeGeneration.Artifacts
                 return Bust(Error).ToString() + '!';
             if (HasNilFlag)
                 return Bust(Nil).ToString() + '?';
-            if (Name != null)
-                return Name;
 
             switch (Type)
             {
                 case eCobType.Union:
-                    return string.Join("|", UnionedTypes!.Select(x => x.ToString()));
+                    return string.Join(" | ", UnionedTypes!.Select(x => x.ToString()));
 
                 case eCobType.Signed:
                     return Size == SizeUnadorned ? "int" : Size == SizePlatformSpecified ? "s" : $"s{Size}";
@@ -881,11 +879,23 @@ namespace Compiler.CodeGeneration.Artifacts
                 case eCobType.Record:
                 case eCobType.Function:
                 case eCobType.Module:
-                    return (Tag?.ToString() ?? $"(NULL {Type.ToString()})") + (IsConst ? "^" : "");
-
                 case eCobType.Distinct:
-                    return "(distinct)";
+                {
+                    var result = Name;
+                    result ??= Tag?.ToString();
+                    result ??= '(' + Type.ToString().ToLowerInvariant() + ')';
 
+                    //if (TagRecord != null)
+                    //    result += TagRecord.Type == eRecordType.Tuple ? " ( ... )" : " { ... }";
+
+                    //if (Refinement != null)
+                    //    result += " : ...";
+
+                    if (IsConst)
+                        result += "^";
+
+                    return result;
+                }
                 case eCobType.None:
                     return "(none)";
 

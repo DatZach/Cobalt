@@ -8,9 +8,12 @@ namespace Compiler.Ast.Expressions
     {
         public IReadOnlyList<Expression> Expressions { get; }
 
-        public BlockExpression(Token token, IReadOnlyList<Expression> expressions)
-            : base(token)
+        public override Token EndToken { get; }
+
+        public BlockExpression(Token startToken, Token endToken, IReadOnlyList<Expression> expressions)
+            : base(startToken)
         {
+            EndToken = endToken;
             Expressions = expressions;
         }
 

@@ -14,7 +14,7 @@
 		<array>
             <dict>
                 <key>match</key>
-                <string>\b(artifact|import|export|namespace|using|type|mixin|error|final|ccall|stdcall|nakedcall)\b</string>
+                <string>\b(artifact|import|export|namespace|using|type|mixin|error|panic|final|ccall|stdcall|nakedcall|thiscall)\b</string>
                 <key>name</key>
                 <string>keyword.other.cob</string>
             </dict>

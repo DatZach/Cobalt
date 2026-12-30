@@ -7,7 +7,6 @@ using OmniSharp.Extensions.DebugAdapter.Protocol.Events;
 using OmniSharp.Extensions.DebugAdapter.Protocol.Models;
 using System.Text;
 using Message = Compiler.Ast.Message;
-using Thread = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Thread;
 using Variable = OmniSharp.Extensions.DebugAdapter.Protocol.Models.Variable;
 
 namespace Compiler.Server.Debug.Services
@@ -73,6 +72,7 @@ namespace Compiler.Server.Debug.Services
                 if (artifact == null || artifact.EntryFunction == null)
                 {
                     SendOutput(OutputEventCategory.StandardError, messages.ToString());
+                    Stop(1);
                     return;
                 }
 
@@ -245,12 +245,12 @@ namespace Compiler.Server.Debug.Services
             LastError = null;
         }
 
-        public void Stop()
+        public void Stop(int exitCode = 0)
         {
             signalIsRunning = false;
             vm = null;
 
-            debugServer.Shutdown();
+            debugServer.Shutdown(exitCode);
         }
 
         public void Restart()

@@ -10,11 +10,14 @@ namespace Compiler.Ast.Expressions.Statements
 
         public Expression? Block { get; }
 
-        public ModuleStatement(Token token, string? name, Expression? block)
+        public MetaComment? MetaComment { get; }
+
+        public ModuleStatement(Token token, string? name, Expression? block, MetaComment? metaComment)
             : base(token)
         {
             Name = name;
             Block = block;
+            MetaComment = metaComment;
         }
 
         [DebuggerStepThrough]

@@ -6,6 +6,7 @@ using OmniSharp.Extensions.LanguageServer.Protocol.Document;
 using OmniSharp.Extensions.LanguageServer.Protocol.Models;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server;
 using OmniSharp.Extensions.LanguageServer.Protocol.Server.Capabilities;
+using OmniSharp.Extensions.LanguageServer.Protocol.Workspace;
 
 namespace Compiler.Server.Language.Handlers
 {
@@ -80,6 +81,45 @@ namespace Compiler.Server.Language.Handlers
                 {
                     IncludeText = true
                 }
+            };
+        }
+    }
+
+    internal sealed class DidChangeWorkspaceFoldersHandle : DidChangeWorkspaceFoldersHandlerBase
+    {
+        private readonly CompilerService compilerService;
+        private readonly ILanguageServerConfiguration config;
+        private readonly ILanguageServerFacade facade;
+
+        public DidChangeWorkspaceFoldersHandle(
+            CompilerService compilerService,
+            ILanguageServerConfiguration config,
+            ILanguageServerFacade facade
+        )
+        {
+            this.compilerService = compilerService;
+            this.config = config;
+            this.facade = facade;
+        }
+
+        public override Task<Unit> Handle(DidChangeWorkspaceFoldersParams request, CancellationToken cancellationToken)
+        {
+            foreach (var x in request.Event.Removed)
+                compilerService.CloseWorkspace(x.Uri);
+            
+            foreach (var x in request.Event.Added)
+                compilerService.OpenWorkspace(x.Uri);
+
+            return Unit.Task;
+        }
+
+        protected override DidChangeWorkspaceFolderRegistrationOptions CreateRegistrationOptions(
+            ClientCapabilities clientCapabilities
+        ) {
+            return new DidChangeWorkspaceFolderRegistrationOptions
+            {
+                ChangeNotifications = new BooleanString(true),
+                Supported = true
             };
         }
     }

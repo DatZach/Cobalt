@@ -10,8 +10,8 @@ namespace Compiler.Lexer
         TokenType Type,
         string Value,
         string Filename,
-        int Line,
-        int Column
+        int Line,           // 0-based
+        int Column          // 0-based (Character might be a better name here)
     )
     {
         public readonly static Token EndOfStream = new(TokenType.EndOfStream, "", "", 0, 0);
@@ -37,6 +37,9 @@ namespace Compiler.Lexer
 
     public enum TokenType
     {
+        [Description("/**")] MetaComment,
+        [Description("<type-name>")] TypeName,
+
         [Description("identifier")] Identifier,
         [Description("number")] Number,
         [Description("string")] String,

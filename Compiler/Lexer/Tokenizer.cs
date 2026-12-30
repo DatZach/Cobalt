@@ -223,6 +223,8 @@ namespace Compiler.Lexer
                 
                 if (TakeIfNext("/*"))
                 {
+                    int idxStart = TakeIfNext('*') ? index - 3 : -1;
+                    
                     int stack = 1;
                     while (index < length && stack > 0)
                     {
@@ -233,7 +235,10 @@ namespace Compiler.Lexer
                         else
                             TakeChar();
                     }
-                    
+
+                    if (idxStart > 0)
+                        YieldToken(TokenType.MetaComment, source.Substring(idxStart, index - idxStart));
+
                     return true;
                 }
             }

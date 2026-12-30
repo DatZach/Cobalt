@@ -8,10 +8,12 @@ namespace Compiler.Ast.Parselets.Statements
     {
         public Expression Parse(Parser parser, Token token)
         {
+            var metaComment = parser.LastSeenMetaComment;
+
             var nameToken = parser.MatchAndTakeToken(TokenType.Identifier);
             var block = parser.Match(TokenType.LeftBrace) ? parser.ParseBlock(true) : null;
 
-            return new ModuleStatement(token, nameToken?.Value, block);
+            return new ModuleStatement(token, nameToken?.Value, block, metaComment);
         }
     }
 }
