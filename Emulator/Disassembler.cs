@@ -126,7 +126,7 @@ namespace Emulator
 
                     var imm = ((long)iword << 32) | ((long)operand0 << 16) | operand1;
                     var lsbOffset = 48 - immOffset - immLength;
-                    var immMask = (int)Math.Pow(2, immLength) - 1;
+                    var immMask = (long)Math.Pow(2, immLength) - 1;
                     immValue = (short)((imm & (immMask << lsbOffset)) >> lsbOffset);
 
                     if (IsSignedImmRefOperand(operand))

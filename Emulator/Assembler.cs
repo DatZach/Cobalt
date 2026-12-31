@@ -613,11 +613,11 @@ namespace Emulator
                 return 0;
 
             uint uvalue;
-            if (isSigned && (value & 0xFFF0) == 0xFFF0)
+            if (isSigned && (value & 0xFFF8) == 0xFFF8)
                 uvalue = (uint)(value & 0x000F);
-            else if (isSigned && (value & 0xFF00) == 0xFF00)
+            else if (isSigned && (value & 0xFF80) == 0xFF80)
                 uvalue = (uint)(value & 0x00FF);
-            else if (isSigned && (value & 0xF000) == 0xF000)
+            else if (isSigned && (value & 0xF800) == 0xF800)
                 uvalue = (uint)(value & 0x0FFF);
             else
                 uvalue = (uint)(value & 0xFFFF);
