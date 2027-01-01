@@ -81,7 +81,7 @@ namespace Emulator
             if (metadata.OperandCount > 0 && !reverseOperandTable.TryGetValue(operandIndex, out operands))
                 return $"; UNK {iword:X4} {operand0:X4} {operand1:X4}";
 
-            var operandFormat = Microcode.OperandFormats[operandIndex & 0x07];
+            var operandFormat = Microcode.ResolveOperandFormat(iT, operandIndex, metadata.OperandCount);
             int regIndex = 0, immIndex = 0;
             for (int k = 0; operands != null && k < metadata.OperandCount; ++k)
             {
@@ -103,7 +103,7 @@ namespace Emulator
                         _ => throw new ArgumentOutOfRangeException(nameof(idx), idx, "Illegal RegIndex")
                     };
 
-                    ++regIndex;
+                    regIndex = Math.Min(regIndex + 1, operandFormat.UniqueRegisters - 1);
                 }
                 else
                     regOperand = -1;
@@ -174,7 +174,7 @@ namespace Emulator
                     case OperandType.DerefSizePgUImm:
                     {
                         var segName = ParsePageIndex(regOperand);
-                        value = $"{busWidthName} [{segName}:0x{machine.ReadWord(segment, offset):X4}]";
+                        value = $"{busWidthName} [{segName}:0x{immValue:X4}]";
                         offset += 2;
                         break;
                     }

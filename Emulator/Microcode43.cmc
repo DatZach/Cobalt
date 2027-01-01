@@ -3,6 +3,7 @@
 ;
 
 ; TODO Normalize the operand indices per format
+; TODO $ISO1 and $ISO2 would save cycles in many instructions
 
 revision 4
 
@@ -263,7 +264,7 @@ END
 01010 MOV SZ[PG:uIMM] REG
     #FETCH
     ISO1 TAI
-    W SIZE PAG1:$TAO RSO1
+    W SIZE PAG1:$TAO RSO2
     RTN
 END
 

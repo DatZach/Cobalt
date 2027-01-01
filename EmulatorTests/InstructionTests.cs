@@ -275,7 +275,7 @@ namespace EmulatorTests
                     RAMChecks = new()
                     {
                         [0x80] = 0x1234,
-                        [0x60] = 0x3400,
+                        [0x50] = 0x1234,
                         [0x70] = 0x1200,
                         [0x30] = 0x1234,
                         [0x10] = 0x1200
@@ -325,7 +325,7 @@ namespace EmulatorTests
                 @"
                 mov r2, 0x80
                 mov r0, 0x1234
-                mov word[dg:r2], r1
+                mov word[dg:r2], r0
                 mov r2, 0x40
                 mov byte[dg:r2], r0l
                 mov r2, 0x41
@@ -336,7 +336,7 @@ namespace EmulatorTests
                     CPU = new CpuState
                     {
                         r2 = 0x0041,
-                        r1 = 0x1234
+                        r0 = 0x1234
                     },
                     RAMChecks = new()
                     {

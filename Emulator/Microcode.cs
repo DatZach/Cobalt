@@ -1,4 +1,5 @@
-﻿using System.Text;
+﻿using System.Diagnostics;
+using System.Text;
 using DiskUtil;
 
 namespace Emulator
@@ -224,7 +225,8 @@ namespace Emulator
                 {
                     var operandIndex = operandIndices?[j];
 
-                    var size = ResolveEncodedInstructionSizeInBytes(rootProcedure.Operands, operandIndex);
+                    var iT = ((operandIndex ?? 0) >> 5) & 1;
+                    var size = ResolveEncodedInstructionSizeInBytes(iT, rootProcedure.Operands, operandIndex);
                     var macro = new List<(ControlWord mask, ControlWord value)>
                     {
                         (ControlWord.IPCIW, (ControlWord)((int)ControlWord.IPC1 + size - 1))
@@ -293,35 +295,51 @@ namespace Emulator
             };
         }
 
-        public static int ResolveEncodedInstructionSizeInBytes(IReadOnlyList<OperandType> operands, int? operandIndex)
+        public static int ResolveEncodedInstructionSizeInBytes(int iT, IReadOnlyList<OperandType> operands, int? operandIndex)
         {
             if (operandIndex == null || operands.Count == 0)
                 return 1;
 
-            // TIIFFF
-            var value = operandIndex.Value;
-            var format = OperandFormats[value & 0x07];
-            var hasFlag = (value & 0b100000) == 0;
+            var format = ResolveOperandFormat(iT, operandIndex.Value, operands.Count);
 
-            var regBits = 0;
-            var immABits = 0;
-            var immBBits = 0;
+            var regIndex = 0;
+            var immIndex = 0;
+            var msb = 16;
 
             foreach (var operand in operands)
             {
                 if (IsRegRefOperand(operand))
-                    regBits += 4;
-                if (immABits == 0 && IsImmRefOperand(operand))
-                    immABits += format.LengthA;
-                else if (immBBits == 0 && IsImmRefOperand(operand))
-                    immBBits += format.LengthB;
+                {
+                    var idx = (iT << 4) | regIndex;
+                    msb = Math.Max(msb, idx switch
+                    {
+                        0x00 => 16,
+                        0x01 => 20,
+                        0x02 => 24,
+                        0x10 => 4,
+                        0x11 => 16,
+                        0x12 => 20,
+                        _ => throw new ArgumentOutOfRangeException(nameof(idx), idx, "Illegal RegIndex")
+                    } + 4);
+
+                    regIndex = Math.Min(regIndex + 1, format.UniqueRegisters - 1);
+                }
+
+                if (immIndex == 0 && IsImmRefOperand(operand))
+                {
+                    msb = Math.Max(msb, format.OffsetA + format.LengthA);
+                    ++immIndex;
+                }
+                else if (immIndex == 1 && IsImmRefOperand(operand))
+                {
+                    msb = Math.Max(msb, format.OffsetB + format.LengthB);
+                    ++immIndex;
+                }
             }
 
-            if (!hasFlag && regBits > 0)
-                regBits -= 4;
-
-            var bits = 16 + regBits + immABits + immBBits;
-            return (bits + 7) / 8;
+            var result = (msb + 7) / 8;
+            Debug.Assert(result > 0 && result < 7);
+            return result;
         }
 
         private static bool IsRegRefOperand(OperandType operandType)
@@ -433,19 +451,98 @@ namespace Emulator
             ["SZ[PG:uIMM] SZ[PG:uIMM] IMM"] = new[] { (ControlWord.ISO2, ControlWord.ISO1), (ControlWord.ISO3, ControlWord.ISO2) },
         };
 
-        public static readonly IReadOnlyList<OperandFormat> OperandFormats = new[]
-        {
-            new OperandFormat(16, 8, 24, 8),
-            new OperandFormat(16, 16, 32, 16),
-            new OperandFormat(20, 16, 36, 12),
-            new OperandFormat(24, 8, 32, 16),
-            new OperandFormat(24, 16, 40, 8),
-            new OperandFormat(24, 8, 32, 8),
-            new OperandFormat(24, 12, 36, 12),
-            new OperandFormat(20, 4, 24, 8),
-        };
+        private static readonly IReadOnlyList<OperandFormat> operandFormats = BuildOperandFormatsTable();
 
-        public sealed record OperandFormat(int OffsetA, int LengthA, int OffsetB, int LengthB);
+        public sealed record OperandFormat(int UniqueRegisters, int OffsetA, int LengthA, int OffsetB, int LengthB);
+
+        private static IReadOnlyList<OperandFormat> BuildOperandFormatsTable()
+        {
+            var result = new OperandFormat[0b1000000 * 3];
+
+            // 1 OPERAND
+            AddAll(1, 0b00, 0b000, 1, new OperandFormat(1, 16, 8, 0, 0));       // 0
+            AddAll(0, 0b00, 0b000, 1, new OperandFormat(0, 16, 8, 0, 0));       // 0fa
+            AddAll(0, 0b01, 0b000, 1, new OperandFormat(1, 0, 0, 0, 0));        // 0fb
+            AddAll(1, 0b00, 0b001, 1, new OperandFormat(1, 16, 16, 0, 0));      // 1
+            AddAll(0, 0b00, 0b001, 1, new OperandFormat(0, 16, 16, 0, 0));      // 1fa
+            AddAll(0, 0b01, 0b001, 1, new OperandFormat(1, 0, 0, 0, 0));        // 1fb
+            AddAll(1, 0b00, 0b010, 1, new OperandFormat(2, 20, 16, 36, 12));    // 2
+            AddAll(0, 0b00, 0b010, 1, new OperandFormat(1, 20, 16, 36, 12));    // 2fa
+            AddAll(1, 0b00, 0b011, 1, new OperandFormat(1, 24, 8, 32, 16));     // 3
+            AddAll(0, 0b00, 0b011, 1, new OperandFormat(1, 24, 8, 32, 16));     // 3fa
+            AddAll(1, 0b00, 0b100, 1, new OperandFormat(1, 24, 16, 40, 8));     // 4
+            AddAll(0, 0b00, 0b100, 1, new OperandFormat(1, 24, 16, 40, 8));     // 4f
+            AddAll(1, 0b00, 0b101, 1, new OperandFormat(1, 24, 8, 32, 8));      // 5
+            AddAll(0, 0b00, 0b101, 1, new OperandFormat(1, 24, 8, 32, 8));      // 5fa
+            AddAll(1, 0b00, 0b110, 1, new OperandFormat(1, 24, 12, 40, 12));    // 6
+            AddAll(0, 0b00, 0b110, 1, new OperandFormat(1, 24, 12, 40, 12));    // 6fa
+            AddAll(1, 0b00, 0b111, 1, new OperandFormat(1, 20, 4, 24, 8));      // 7
+            AddAll(0, 0b00, 0b111, 1, new OperandFormat(1, 20, 4, 24, 8));      // 7fa
+
+            // 2 OPERANDS
+            AddAll(1, 0b00, 0b000, 2, new OperandFormat(1, 16, 8, 24, 8));      // 0
+            AddAll(0, 0b00, 0b000, 2, new OperandFormat(2, 0, 0, 24, 8));       // 0fb
+            AddAll(1, 0b00, 0b001, 2, new OperandFormat(1, 16, 16, 32, 16));    // 1
+            AddAll(0, 0b00, 0b001, 2, new OperandFormat(0, 16, 16, 32, 16));    // 1fa
+            AddAll(0, 0b01, 0b001, 2, new OperandFormat(2, 0, 0, 32, 16));      // 1fb
+            AddAll(1, 0b00, 0b010, 2, new OperandFormat(2, 20, 16, 36, 12));    // 2
+            AddAll(0, 0b00, 0b010, 2, new OperandFormat(1, 20, 16, 36, 12));    // 2fa
+            AddAll(1, 0b00, 0b011, 2, new OperandFormat(2, 24, 8, 32, 16));     // 3
+            AddAll(0, 0b00, 0b011, 2, new OperandFormat(2, 24, 8, 32, 16));     // 3fa
+            AddAll(1, 0b00, 0b100, 2, new OperandFormat(2, 24, 16, 40, 8));     // 4
+            AddAll(0, 0b00, 0b100, 2, new OperandFormat(2, 24, 16, 40, 8));     // 4f
+            AddAll(1, 0b00, 0b101, 2, new OperandFormat(2, 24, 8, 32, 8));      // 5
+            AddAll(0, 0b00, 0b101, 2, new OperandFormat(2, 24, 8, 32, 8));      // 5fa
+            AddAll(1, 0b00, 0b110, 2, new OperandFormat(2, 24, 12, 36, 12));    // 6
+            AddAll(0, 0b00, 0b110, 2, new OperandFormat(2, 24, 12, 36, 12));    // 6f
+            AddAll(1, 0b00, 0b111, 2, new OperandFormat(2, 20, 4, 24, 8));      // 7
+            AddAll(0, 0b00, 0b111, 2, new OperandFormat(1, 20, 4, 24, 8));      // 7f
+
+            // 3 OPERANDS
+            AddAll(1, 0b00, 0b000, 3, new OperandFormat(1, 16, 8, 24, 8));      // 0
+            AddAll(0, 0b00, 0b000, 3, new OperandFormat(0, 16, 8, 24, 8));      // 0fa
+            AddAll(0, 0b01, 0b000, 3, new OperandFormat(2, 0, 0, 24, 8));       // 0fb
+            AddAll(1, 0b00, 0b001, 3, new OperandFormat(1, 16, 16, 32, 16));    // 1
+            AddAll(0, 0b00, 0b001, 3, new OperandFormat(0, 16, 16, 32, 16));    // 1fa
+            AddAll(0, 0b01, 0b001, 3, new OperandFormat(3, 0, 0, 32, 16));      // 1fb
+            AddAll(1, 0b00, 0b010, 3, new OperandFormat(2, 20, 16, 36, 12));    // 2
+            AddAll(0, 0b00, 0b010, 3, new OperandFormat(1, 20, 16, 36, 12));    // 2fa
+            AddAll(0, 0b01, 0b010, 3, new OperandFormat(3, 0, 0, 36, 12));      // 2fb
+            AddAll(1, 0b00, 0b011, 3, new OperandFormat(3, 24, 8, 32, 16));     // 3
+            AddAll(0, 0b00, 0b011, 3, new OperandFormat(2, 24, 8, 32, 16));     // 3fa
+            AddAll(0, 0b01, 0b011, 3, new OperandFormat(3, 0, 0, 32, 16));      // 3fb
+            AddAll(1, 0b00, 0b100, 3, new OperandFormat(3, 24, 16, 40, 8));     // 4
+            AddAll(0, 0b00, 0b100, 3, new OperandFormat(2, 24, 16, 40, 8));     // 4f
+            AddAll(1, 0b00, 0b101, 3, new OperandFormat(3, 24, 8, 32, 8));      // 5
+            AddAll(0, 0b00, 0b101, 3, new OperandFormat(2, 24, 8, 32, 8));      // 5fa
+            AddAll(0, 0b00, 0b101, 3, new OperandFormat(3, 0, 0, 32, 8));       // 5fb
+            AddAll(1, 0b00, 0b110, 3, new OperandFormat(3, 24, 12, 36, 12));    // 6
+            AddAll(0, 0b00, 0b110, 3, new OperandFormat(2, 24, 12, 36, 12));    // 6f
+            AddAll(1, 0b00, 0b111, 3, new OperandFormat(2, 20, 4, 24, 8));      // 7
+            AddAll(0, 0b00, 0b111, 3, new OperandFormat(1, 20, 4, 24, 8));      // 7f
+
+            return result;
+
+            void AddAll(int iT, int i, int formatIndex, int operandCount, OperandFormat format)
+            {
+                for (; i <= 0b11; ++i)
+                    AddOne(iT, i, formatIndex, operandCount, format);
+            }
+
+            void AddOne(int iT, int i, int formatIndex, int operandCount, OperandFormat format)
+            {
+                var idx = (((iT & 1) << 5) | ((i & 0b11) << 3) | (formatIndex & 0x07)) + 0b1000000 * (operandCount - 1);
+                result[idx] = format;
+            }
+        }
+
+        public static OperandFormat ResolveOperandFormat(int iT, int operandIndex, int operandCount)
+        {
+            if (operandCount == 0)
+                return new OperandFormat(0, 0, 0, 0, 0);
+
+            return operandFormats[(((iT & 1) << 5) | (operandIndex & 0x1F)) + 0b1000000 * (operandCount - 1)];
+        }
 
         private static OperandType ParseOperand(string value, int line)
         {
@@ -456,7 +553,7 @@ namespace Emulator
                 "SZ[PG:REG+sIMM]" => OperandType.DerefSizePgRegPlusSImm,
                 "SZ[PG:REG]" => OperandType.DerefSizePgReg,
                 "SZ[PG:uIMM]" => OperandType.DerefSizePgUImm,
-                
+
                 _ => throw new AssemblyException(line, $"Illegal operand: {value}")
             };
         }
@@ -601,7 +698,7 @@ namespace Emulator
                         combination |= (ushort)((int)operand & 0x07);
                         combination <<= 3;
                     }
-                    
+
                     writer.Write(combination);
                 }
             }
@@ -612,7 +709,7 @@ namespace Emulator
         public static MicrocodeRom? FromRomBinary(byte[] rom)
         {
             if (rom == null) throw new ArgumentNullException(nameof(rom));
-            
+
             using var stream = new MemoryStream(rom);
             using var reader = new BinaryReader(stream);
 
@@ -693,7 +790,7 @@ namespace Emulator
             public string Name { get; init; }
 
             public int Index { get; init; }
-            
+
             public int OperandCount { get; init; }
 
             public List<IReadOnlyList<OperandType>> OperandCombinations { get; init; }
@@ -718,7 +815,7 @@ namespace Emulator
         FI          = 0b00000000_00000000_00000000_00010000,
         FFI         = 0b00000000_00000000_00000000_00011000,
         MASK_IR     = 0b00000000_00000000_00000000_00011000,
-        
+
         aRSO1       = 0b00000000_00000000_00000000_00100000,
         aRSO2       = 0b00000000_00000000_00000000_01000000,
         aRSO3       = 0b00000000_00000000_00000000_01100000,
@@ -736,7 +833,7 @@ namespace Emulator
         ISO1        = 0b00000000_00000000_00000110_00000000,
         ISO2        = 0b00000000_00000000_00000111_00000000,
         MASK_B      = 0b00000000_00000000_00000111_00000000,
-        
+
         RSI1        = 0b00000000_00000000_00001000_00000000,
         RSI2        = 0b00000000_00000000_00010000_00000000,
         RSI3        = 0b00000000_00000000_00011000_00000000,
@@ -745,7 +842,7 @@ namespace Emulator
         TCI         = 0b00000000_00000000_00110000_00000000,
         SPI         = 0b00000000_00000000_00111000_00000000,
         MASK_RI     = 0b00000000_00000000_00111000_00000000,
-        
+
         R           = 0b00000000_00000000_01000000_00000000,
         W           = 0b00000000_00000000_10000000_00000000,
 
@@ -764,7 +861,7 @@ namespace Emulator
         ROR         = 0b00000000_00011100_00000000_00000000,
         MASK_ALU    = 0b00000000_00011100_00000000_00000000,
         MASK_OPR    = 0b00000000_00011100_00000000_00000000,
-        
+
         DATA        = 0b00000000_00000000_00000000_00000000,
         ADDR        = 0b00000000_00100000_00000000_00000000,
 
@@ -776,7 +873,7 @@ namespace Emulator
         INTLATCH    = 0b00000001_10000000_00000000_00000000,
         LI16        = 0b00000001_11000000_00000000_00000000,
         MASK_SEG    = 0b00000001_11000000_00000000_00000000,
-        
+
         JNZ         = 0b00000010_00000000_00000000_00000000,
         JC          = 0b00000100_00000000_00000000_00000000,
         LNZ         = 0b00000110_00000000_00000000_00000000,
@@ -1002,7 +1099,7 @@ namespace Emulator
     public sealed class AssemblyException : Exception
     {
         public int Line { get; }
-            
+
         public AssemblyException(int line, string message)
             : base($"Line {line + 1}: {message}")
         {

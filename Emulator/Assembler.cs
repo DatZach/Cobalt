@@ -6,8 +6,8 @@ namespace Emulator
 {
     public sealed class Assembler
     {
-        private static readonly Microcode.OperandFormat Imm8Format = new Microcode.OperandFormat(0, 8, 0, 0);
-        private static readonly Microcode.OperandFormat Imm16Format = new Microcode.OperandFormat(0, 16, 0, 0);
+        private static readonly Microcode.OperandFormat Imm8Format = new Microcode.OperandFormat(0, 0, 8, 0, 0);
+        private static readonly Microcode.OperandFormat Imm16Format = new Microcode.OperandFormat(0, 0, 16, 0, 0);
 
         private readonly Dictionary<string, short> labels = new();
         private readonly List<Fixup> fixups = new();
@@ -211,8 +211,13 @@ namespace Emulator
                 var iS = -1;
                 var immALength = 0;
                 var immBLength = 0;
+                var regCount = 0;
+                var seenRegisters = new HashSet<short>();
                 foreach (var operand in operands)
                 {
+                    if (IsRegRefOperand(operand))
+                        seenRegisters.Add(operand.RegIndex);
+
                     if (IsImmRefOperand(operand))
                     {
                         var isSigned = IsSignedImmRefOperand(operand);
@@ -246,41 +251,55 @@ namespace Emulator
                     }
                 }
 
+                regCount = seenRegisters.Count;
+
                 iS = Math.Clamp(iS, 0, 1);
 
-                var iT = conditional == Conditional.None ? 1 : 0;
+                var iT = -1; // TODO This could be embedded in the OperandFormat
+                var operandIndex = -1; // TODO Maybe this too
+                Microcode.OperandFormat operandFormat;
 
-                var operandIndex = -1;
                 var operandKey = Microcode.ResolveOperandKey(operandTypes);
                 var operandIndices = Microcode.OperandTable.GetValueOrDefault(operandKey);
                 if (operandIndices != null)
                 {
                     int fmtImmALen = int.MaxValue;
                     int fmtImmBLen = int.MaxValue;
+                    int fmtRegCount = int.MaxValue;
+                    // TODO for (int lOperandIndex = 0; lOperandIndex <= 0b11111; ++lOperandIndex)
                     foreach (var lOperandIndex in operandIndices)
                     {
-                        var formatIndex = lOperandIndex & 0x07;
-                        var operandFormat = Microcode.OperandFormats[formatIndex];
-                        if (((lOperandIndex & 0x20) >> 5 == iT || (lOperandIndex & 0x20) >> 5 == 0)
-                        &&  operandFormat.LengthA < fmtImmALen && operandFormat.LengthA >= immALength
-                        &&  operandFormat.LengthB < fmtImmBLen && operandFormat.LengthB >= immBLength)
+                        var lOperandIndexT = (lOperandIndex >> 5) & 0x01;
+                        var lOperandIndexIndex = lOperandIndex & 0x1F;
+
+                        // Do not consider operand formats which don't have encode flags when we need them
+                        if (conditional != Conditional.None && lOperandIndexT == 1)
+                            continue;
+
+                        operandFormat = Microcode.ResolveOperandFormat(lOperandIndexT, lOperandIndexIndex, operands.Count);
+                        if (operandFormat.LengthA <= fmtImmALen && operandFormat.LengthA >= immALength
+                        && operandFormat.LengthB <= fmtImmBLen && operandFormat.LengthB >= immBLength
+                        && operandFormat.UniqueRegisters <= fmtRegCount && operandFormat.UniqueRegisters >= regCount)
                         {
-                            operandIndex = lOperandIndex;
-                            fmtImmALen = operandFormat.LengthA;
-                            fmtImmBLen = operandFormat.LengthB;
+                            operandIndex = lOperandIndexIndex;
+                            iT = lOperandIndexT;
+                            if (immALength > 0) fmtImmALen = operandFormat.LengthA;
+                            if (immBLength > 0) fmtImmBLen = operandFormat.LengthB;
+                            if (regCount > 0) fmtRegCount = operandFormat.UniqueRegisters;
                         }
                     }
-
-                    iT = (operandIndex & 0x20) >> 5;
                 }
 
+                operandFormat = Microcode.ResolveOperandFormat(iT, operandIndex, operands.Count);
+
                 var ba = new BitArray(48);
-                
+                var usedUniqueRegisters = new short?[operandFormat.UniqueRegisters];
+
                 if (operands.Count == 0)
                     ba.Write(1, 3, metadata.Index);
                 else
                 {
-                    if (operandIndex == -1)
+                    if (operandIndex == -1 || iT == -1)
                         throw new AssemblyException(i, $"Unsupported Encoding {(conditional == Conditional.None ? "OP" : "OP.FL")} {string.Join(' ', operandTypes)}");
 
                     ba.Write(0, 1, iT);
@@ -295,9 +314,12 @@ namespace Emulator
                 for (int k = 0; k < operands.Count; ++k)
                 {
                     var operand = operands[k];
-
+                    
                     if (IsRegRefOperand(operand))
                     {
+                        if (usedUniqueRegisters[regIndex] != null && usedUniqueRegisters[regIndex] != operand.RegIndex)
+                            throw new AssemblyException(i, "Unique registers exhausted for this encoding format");
+
                         var idx = (iT << 4) | regIndex;
                         var offset = idx switch
                         {
@@ -311,12 +333,13 @@ namespace Emulator
                         };
 
                         ba.Write(offset, 4, operand.RegIndex);
-                        ++regIndex;
+                        usedUniqueRegisters[regIndex] = operand.RegIndex;
+
+                        regIndex = Math.Min(regIndex + 1, operandFormat.UniqueRegisters - 1);
                     }
 
                     if (IsImmRefOperand(operand))
                     {
-                        var operandFormat = Microcode.OperandFormats[operandIndex & 0x07];
                         int offset, length;
                         if (immIndex == 0)
                         {
@@ -338,7 +361,7 @@ namespace Emulator
                     }
                 }
 
-                var size = Microcode.ResolveEncodedInstructionSizeInBytes(operandTypes, operandIndex);
+                var size = Microcode.ResolveEncodedInstructionSizeInBytes(iT, operandTypes, operandIndex);
                 ba.CopyTo(inst, 0);
                 Array.Reverse(inst);
                 writer.Write(inst, 0, size);
