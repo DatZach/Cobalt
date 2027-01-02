@@ -4,6 +4,7 @@
 
 ; TODO Normalize the operand indices per format
 ; TODO $ISO1 and $ISO2 would save cycles in many instructions
+; TODO INTLATCH <value> into TCI might be faster
 
 revision 4
 
@@ -21,7 +22,7 @@ END
 
 # ILLEGAL
 	#FETCH1
-	TAI	3
+	TCI	3
 	INTLATCH 1
 	RTN
 END
@@ -37,10 +38,12 @@ END
 
 010 BRK
 	#FETCH
-	TAI 2
+	TCI 2
 	INTLATCH 1
 	RTN
 END
+
+; 011 .XI, RESERVED
 
 100 RET
 	#FETCH
@@ -49,8 +52,40 @@ END
 	RTN
 END
 
-;; TODO RTI
-;; TODO IRQx
+;IRQ Stack Frame
+;	6  EEFF			Exception Code; CPU Flags
+;	4  AAAA			Return Address
+;   2  GGGG         Return Page
+;	0  ----
+101 RTI
+    #FETCH
+    SPO ADD 1 SPI           ; Skip Exception Code
+    R BYTE SG:$SPO FI       ; Restore Flags
+    SPO ADD 1 SPI
+    R WORD SG:$SPO JMP      ; Restore IP
+    SPO ADD 2 SPI
+    ; R WORD SG:$SPO CGI      ; TODO Restore CG
+    ; SPO ADD 2 SPI
+    INTLATCH 0
+    RTN
+END
+
+110 .IRQx
+    #FETCH
+    ; CGO TBI                 ; Push CG
+    ; SPO SUB 2 SPI
+    ; W WORD SG:$SPO TBO
+    IPO TBI                 ; Push IP
+    SPO SUB 2 SPI
+    W WORD SG:$SPO TBO
+    SPO SUB 1 SPI           ; Push Flags
+    W BYTE SG:$SPO FO
+    SPO SUB 1 SPI           ; Push Exception Code (Stored in tC)
+    W BYTE SG:$SPO TCO
+    ;0 CGI                   ; Jump to IRQ Handler
+    R WORD $0 JMP
+    RTN
+END
 
 111 HLT
 	#FETCH
@@ -141,6 +176,13 @@ END
 ;; TODO 01000 SFF SZ[PG:REG+sIMM]
 ;; TODO 01000 SFF SZ[PG:REG]
 ;; TODO 01000 SFF SZ[PG:uIMM]
+
+01001 INT IMM
+    #FETCH
+    ISO1 TCI
+    INTLATCH 1
+    RTN
+END
 
 01100 CMP REG REG
     #FETCH

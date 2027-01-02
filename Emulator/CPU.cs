@@ -16,7 +16,7 @@ namespace Emulator
         public bool IsHalted { get; private set; }
 
         private int mci;
-        private bool latchINT;
+        private bool latchINT, latchINTAWK;
 
         private readonly Register r0, r1, r2, r3, r4, r5, r6, r7, sp, sg, cg, dg, tg;
         private readonly Register ta, tb, tc, lc, ip, flags, features, instruction, operand0, operand1;
@@ -66,12 +66,13 @@ namespace Emulator
             if (machine.IsInterruptAsserted && mci == 0)
             {
                 latchINT = true;
-                ta.Word = 0;
+                tc.Word = 0;
             }
             
-            if (latchINT && (features.Word & IE) != 0)
+            if (latchINT && !latchINTAWK && (features.Word & IE) != 0)
             {
-                instruction.Word = 0x0400;
+                latchINTAWK = true;
+                instruction.Word = 0x6000; // .IRQx
                 mci = 1;
             }
 
@@ -406,7 +407,10 @@ namespace Emulator
             if ((cword & ControlWord.MASK_SEG) == ControlWord.LI16)
                 lc.Word = 0;
             if ((cword & ControlWord.MASK_SEG) == ControlWord.INTLATCH)
+            {
                 latchINT = (dbusWord & 1) == 1;
+                latchINTAWK = false;
+            }
 
             // CLOCK
             mci = (mci + 1) & 0x0F;

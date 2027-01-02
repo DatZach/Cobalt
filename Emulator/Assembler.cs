@@ -551,6 +551,15 @@ namespace Emulator
                 return true;
             }
 
+            if (value.Length >= 3 && value[0] == '0' && value[1] is 'b' or 'B'
+            &&  value.Skip(2).All(IsBinDigit))
+            {
+                var uResult = (ushort)Convert.ToInt16(value[2..], 2);
+                result = (short)(uResult * sign);
+                fixup = null;
+                return true;
+            }
+
             if ((char.IsLetter(value[0]) || value[0] == '_')
             &&  !value.StartsWith("WORD") && !value.StartsWith("BYTE"))
             {
@@ -585,6 +594,11 @@ namespace Emulator
             return char.IsDigit(ch)
                 || (ch >= 'A' && ch <= 'F')
                 || (ch >= 'a' && ch <= 'f');
+        }
+
+        private static bool IsBinDigit(char ch)
+        {
+            return ch == '0' || ch == '1';
         }
 
         private static bool IsRegRefOperand(Operand? operand)

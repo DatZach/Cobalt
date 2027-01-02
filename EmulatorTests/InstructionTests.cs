@@ -15,6 +15,41 @@ namespace EmulatorTests
             microcodeRom = Microcode.AssembleRom("Microcode43.cmc");
         }
 
+        [TestMethod, Timeout(250)]
+        public void INT_RTI_IRQ()
+        {
+            AssertState(
+                @"
+                mov word [0x0000:0x0000], InterruptHandler
+                mov r0, 0x1234
+                mov r1, r0
+
+                mov r2, 0xABCD
+                sff 0b11
+                int 0x07
+
+                mov r2, 0xDCBA
+                sff 0b00
+                int 0x07
+
+                hlt
+
+                InterruptHandler:
+                    mov r1, r2
+                    mov r7, byte[sg:sp]
+                    rti
+                ",
+                new CpuState
+                {
+                    r0 = 0x1234,
+                    r1 = 0xABCD,
+                    r2 = 0xDCBA,
+                    r7 = 0x07,
+                    cg = 0x4000
+                }
+            );
+        }
+
         [TestMethod]
         public void MOV_REG_REG()
         {
