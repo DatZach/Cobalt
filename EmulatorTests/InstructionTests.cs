@@ -6805,17 +6805,17 @@ namespace EmulatorTests
         }
 
         [TestMethod]
-        public void CALL_IMM()
+        public void JSR_IMM()
         {
             AssertState(
                 @"
                 mov r0, 0x20
                 mov r1, 0x3A
-                call subroutine
+                jsr subroutine
                 hlt
 
                 subroutine:
-                    add r0, r1
+                    add r0, r0, r1
                     ret
                 ",
                 new MachineState

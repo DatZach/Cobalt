@@ -47,6 +47,8 @@ END
 
 100 RET
 	#FETCH
+    ; R WORD SG:$SPO CGI
+    ; SPO ADD 2 SPI
 	R WORD SG:$SPO JMP
 	SPO ADD 2 SPI
 	RTN
@@ -165,6 +167,30 @@ END
     R SIZE PAG2:$ISO2 JMP
     RTN
 END
+
+;; TODO 00010 JSR ...
+
+00010 JSR IMM               ; Short call
+    #FETCH
+    IPO TBI                 ; Push IP
+    SPO SUB 2 SPI
+    W WORD SG:$SPO TBO
+    ISO1 JMP
+    RTN
+END
+
+;; TODO!!
+; 00010 JSR IMM IMM           ; Long call
+;     #FETCH
+;     ; CGO TBI                 ; Push CG
+;     ; SPO SUB 2 SPI
+;     ; W WORD SG:$SPO TBO
+;     IPO TBI                 ; Push IP
+;     SPO SUB 2 SPI
+;     W WORD SG:$SPO TBO
+;     ISO1 JMP
+;     RTN
+; END
 
 ;; TODO 01000 SFF REG
 
