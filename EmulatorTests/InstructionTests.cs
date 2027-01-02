@@ -6834,12 +6834,12 @@ namespace EmulatorTests
         }
 
         [TestMethod]
-        public void PUSH_REG()
+        public void PSH_REG()
         {
             AssertState(
                 @"
                 mov r0, 0x1234
-                push r0
+                psh r0
                 pop r1
                 ",
                 new MachineState
@@ -6863,7 +6863,7 @@ namespace EmulatorTests
             AssertState(
                 @"
                 mov r0, 0x1234
-                push r0
+                psh r0
                 pop r1
                 ",
                 new MachineState

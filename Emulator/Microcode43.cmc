@@ -192,6 +192,56 @@ END
 ;     RTN
 ; END
 
+
+;; TODO 00011 PSH
+; TODO PSH IMM_u8 & PSH IMM_u16
+
+00011 PSH REG
+    #FETCH
+    SPO SUB 2 SPI
+    W WORD SG:$SPO RSO1
+    RTN
+END
+
+
+;; TODO 00100 POP
+
+00100 POP REG
+    #FETCH
+    R WORD SG:$SPO RSI1
+    SPO ADD 2 SPI           ; TODO POP u8 & POP u16
+    RTN
+END
+
+
+;; TODO 00101 DEC
+
+00101 DEC REG
+    #FETCH
+    RSO1 SUB 1 RSI1 FI
+    RTN
+END
+
+
+;; TODO 00110 INC
+
+00110 INC REG
+    #FETCH
+    RSO1 ADD 1 RSI1 FI
+    RTN
+END
+
+
+;; TODO 00111 NOT
+; NOTE Not possible with current hardware, workarounds:
+;   xor r0, r0, 0xFFFF
+
+; 00111 NOT REG
+;     #FETCH
+;     0 SUB RSO1 RSI1 FI
+;     RTN
+; END
+
 ;; TODO 01000 SFF REG
 
 01000 SFF IMM
