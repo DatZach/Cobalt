@@ -72,6 +72,7 @@ END
 
 110 .IRQx
     #FETCH
+    FFI 1                   ; Enable Interrupts, Disable Protected Mode
     ; CGO TBI                 ; Push CG
     ; SPO SUB 2 SPI
     ; W WORD SG:$SPO TBO
@@ -89,7 +90,7 @@ END
 
 111 HLT
 	#FETCH
-	HLT
+	PRVCHK HLT
 	RTN
 END
 
@@ -169,7 +170,7 @@ END
 
 01000 SFF IMM
     #FETCH
-    FFI ISO1
+    PRVCHK FFI ISO1
     RTN
 END
 
@@ -179,7 +180,7 @@ END
 
 01001 INT IMM
     #FETCH
-    ISO1 TCI
+    PRVCHK ISO1 TCI
     INTLATCH 1
     RTN
 END

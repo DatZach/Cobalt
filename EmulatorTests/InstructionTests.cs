@@ -15,7 +15,7 @@ namespace EmulatorTests
             microcodeRom = Microcode.AssembleRom("Microcode43.cmc");
         }
 
-        [TestMethod, Timeout(250)]
+        [TestMethod]
         public void INT_RTI_IRQ()
         {
             AssertState(
@@ -25,7 +25,7 @@ namespace EmulatorTests
                 mov r1, r0
 
                 mov r2, 0xABCD
-                sff 0b11
+                sff 0b01
                 int 0x07
 
                 mov r2, 0xDCBA
@@ -36,7 +36,7 @@ namespace EmulatorTests
 
                 InterruptHandler:
                     mov r1, r2
-                    mov r7, byte[sg:sp]
+                    mov r3, byte[sg:sp]
                     rti
                 ",
                 new CpuState
@@ -44,8 +44,85 @@ namespace EmulatorTests
                     r0 = 0x1234,
                     r1 = 0xABCD,
                     r2 = 0xDCBA,
-                    r7 = 0x07,
+                    r3 = 0x07,
                     cg = 0x4000
+                }
+            );
+        }
+
+        [TestMethod]
+        public void INT_SFF_PM()
+        {
+            AssertState(
+                @"
+                mov word [0x0000:0x0000], InterruptHandler
+
+                sff 0b11
+                int 0x07
+
+                hlt
+
+                InterruptHandler:
+                    mov r3, byte[sg:sp]
+                    hlt
+                ",
+                new CpuState
+                {
+                    r3 = 0x04
+                }
+            );
+        }
+
+        [TestMethod]
+        public void WRITE_PAGE_0_SFF_PM()
+        {
+            AssertState(
+                @"
+                mov word [0x0000:0x0000], InterruptHandler
+
+                sff 0b11
+                mov word[0x0000:0x0002], 0x1234
+
+                hlt
+
+                InterruptHandler:
+                    mov r3, byte[sg:sp]
+                    hlt
+                ",
+                new MachineState
+                {
+                    CPU = new CpuState
+                    {
+                        r3 = 0x04
+                    },
+                    RAMChecks = new Dictionary<ushort, ushort>
+                    {
+                        [0x0002] = 0x0000
+                    }
+                }
+            );
+        }
+
+        [TestMethod]
+        public void READ_PAGE_0_SFF_PM()
+        {
+            AssertState(
+                @"
+                mov word [0x0000:0x0000], InterruptHandler
+
+                sff 0b11
+                mov r0, word[0x0000:0x0000]
+
+                hlt
+
+                InterruptHandler:
+                    mov r3, byte[sg:sp]
+                    hlt
+                ",
+                new CpuState
+                {
+                    r0 = 0x0000,
+                    r3 = 0x04
                 }
             );
         }

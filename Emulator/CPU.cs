@@ -217,13 +217,13 @@ namespace Emulator
             }
             else if (constword == ControlWord.PRVCHK)
             {
-                // TODO Protect 0-page
                 if ((features.Word & PM) != 0)
                 {
                     latchINT = true;
                     features.Word |= IE;
-                    ta.Word = 4;
+                    tc.Word = 4;
                     mci = 0;
+                    goto DoTick;
                 }
             }
             else if (constword != 0)
@@ -289,6 +289,15 @@ namespace Emulator
                     ControlWord.PAG3 => SelectPage(2),
                     _ => 0
                 };
+
+                if ((features.Word & PM) != 0 && (seg & 0xFFF0) == 0)
+                {
+                    latchINT = true;
+                    features.Word |= IE;
+                    tc.Word = 4;
+                    mci = 0;
+                    goto DoTick;
+                }
 
                 if (isRead) // Read
                 {
@@ -632,17 +641,17 @@ namespace Emulator
             if (r1 != null) sb.Append($"r1 = {r1} ");
             if (r2 != null) sb.Append($"r2 = {r2} ");
             if (r3 != null) sb.Append($"r3 = {r3} ");
-            if (r3 != null) sb.Append($"r4 = {r4} ");
-            if (r3 != null) sb.Append($"r5 = {r5} ");
-            if (r3 != null) sb.Append($"r6 = {r6} ");
-            if (r3 != null) sb.Append($"r7 = {r7} ");
+            if (r4 != null) sb.Append($"r4 = {r4} ");
+            if (r5 != null) sb.Append($"r5 = {r5} ");
+            if (r6 != null) sb.Append($"r6 = {r6} ");
+            if (r7 != null) sb.Append($"r7 = {r7} ");
             sb.AppendLine();
 
             if (sp != null) sb.Append($"sp = {sp} ");
             if (sg != null) sb.Append($"sg = {sg} ");
             if (cg != null) sb.Append($"cg = {cg} ");
             if (dg != null) sb.Append($"dg = {dg} ");
-            if (dg != null) sb.Append($"tg = {tg} ");
+            if (tg != null) sb.Append($"tg = {tg} ");
             sb.AppendLine();
 
             if (ip != null) sb.Append($"ip = {ip} ");

@@ -337,6 +337,7 @@ namespace Emulator
                 isEqual = isEqual && (other.CPU.sg == null || CPU.sg == other.CPU.sg);
                 isEqual = isEqual && (other.CPU.cg == null || CPU.cg == other.CPU.cg);
                 isEqual = isEqual && (other.CPU.dg == null || CPU.dg == other.CPU.dg);
+                isEqual = isEqual && (other.CPU.tg == null || CPU.tg == other.CPU.tg);
                 isEqual = isEqual && (other.CPU.ip == null || CPU.ip == other.CPU.ip);
                 isEqual = isEqual && (other.CPU.flags == null || CPU.flags == other.CPU.flags);
                 if (!isEqual)
